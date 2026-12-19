@@ -113,7 +113,11 @@ bool is_useful_image_url(const std::string &url, int w_attr, int h_attr)
 struct ParseCtx
 {
     std::vector<DocBlock> blocks;
+    std::vector<CollapsibleGroup> groups;
     std::set<std::string> seen_images;
+    int next_group_id;
+
+    ParseCtx() : next_group_id(1) {}
 
     void append_run(std::vector<TextRun> &runs, const std::string &txt, int style,
                     const std::string &link_title, const std::string &link_anchor)
@@ -284,7 +288,7 @@ struct ParseCtx
                 std::string src = get_attr(cur, "src");
                 int w = atoi(get_attr(cur, "width").c_str());
                 int h = atoi(get_attr(cur, "height").c_str());
-                std::string norm = wiki_normalize_image_url(src, 520);
+                std::string norm = wiki_normalize_image_url(src, 500);
                 if (is_useful_image_url(norm, w, h))
                 {
                     out_url = norm;
@@ -348,27 +352,24 @@ struct ParseCtx
         emit_image(url, caption);
     }
 
-    void handle_infobox(xmlNode *table)
+    void collect_table_rows(xmlNode *table, std::vector<xmlNode *> &rows, std::string &out_caption)
     {
-        // Emit first infobox image if present
-        std::string img_url, img_alt;
-        if (find_first_image(table->children, img_url, img_alt))
-        {
-            emit_image(img_url, img_alt);
-        }
-
-        int emitted_rows = 0;
-        const int MAX_INFOBOX_ROWS = 18;
-
-        // Walk tbody -> tr
-        std::vector<xmlNode *> rows;
         for (xmlNode *c = table->children; c != NULL; c = c->next)
         {
             if (c->type != XML_ELEMENT_NODE) continue;
             std::string tag = to_lower_ascii((const char *)c->name);
-            if (tag == "tr")
+            if (tag == "caption" && out_caption.empty())
+            {
+                std::vector<TextRun> cruns;
+                extract_inline(c->children, cruns, STYLE_BOLD, "", "");
+                normalize_runs(cruns);
+                out_caption = runs_to_plain(cruns);
+            }
+            else if (tag == "tr")
+            {
                 rows.push_back(c);
-            else if (tag == "tbody" || tag == "thead")
+            }
+            else if (tag == "tbody" || tag == "thead" || tag == "tfoot")
             {
                 for (xmlNode *tr = c->children; tr != NULL; tr = tr->next)
                 {
@@ -378,8 +379,28 @@ struct ParseCtx
                 }
             }
         }
+    }
 
-        for (size_t i = 0; i < rows.size() && emitted_rows < MAX_INFOBOX_ROWS; i++)
+    void handle_infobox(xmlNode *table)
+    {
+        // Emit first infobox image if present
+        std::string img_url, img_alt;
+        if (find_first_image(table->children, img_url, img_alt))
+        {
+            emit_image(img_url, img_alt);
+        }
+
+        std::vector<xmlNode *> rows;
+        std::string caption;
+        collect_table_rows(table, rows, caption);
+
+        int gid = next_group_id++;
+        std::vector<DocBlock> ib_blocks;
+        std::string ib_title = caption;
+        int row_count = 0;
+        const int MAX_INFOBOX_ROWS = 100;
+
+        for (size_t i = 0; i < rows.size() && row_count < MAX_INFOBOX_ROWS; i++)
         {
             xmlNode *tr = rows[i];
             std::string tr_cls = get_attr(tr, "class");
@@ -405,38 +426,69 @@ struct ParseCtx
                 normalize_runs(vruns);
                 std::string key = runs_to_plain(kruns);
                 std::string val = runs_to_plain(vruns);
-                if (!key.empty() && !val.empty() && val.size() < 260)
+                if (!key.empty() && !val.empty() && val.size() < 400)
                 {
                     DocBlock b;
                     b.type = BLOCK_INFOBOX_ROW;
+                    b.group_id = gid;
+                    b.row_in_group = row_count++;
                     b.label = key;
                     b.runs = vruns;
-                    blocks.push_back(b);
-                    emitted_rows++;
+                    ib_blocks.push_back(b);
                 }
             }
-            else if (th && !td && cell_count == 1 && emitted_rows == 0)
+            else if (th && !td && cell_count == 1)
             {
                 std::vector<TextRun> truns;
                 extract_inline(th->children, truns, STYLE_BOLD, "", "");
                 normalize_runs(truns);
                 std::string txt = runs_to_plain(truns);
-                if (!txt.empty() && txt.size() < 100)
+                if (!txt.empty() && txt.size() < 120)
                 {
-                    DocBlock b;
-                    b.type = BLOCK_INFOBOX_TITLE;
-                    b.runs = truns;
-                    blocks.push_back(b);
+                    if (row_count == 0 && ib_title.empty())
+                    {
+                        ib_title = txt;
+                    }
+                    else
+                    {
+                        DocBlock b;
+                        b.type = BLOCK_INFOBOX_SUBHEADER;
+                        b.group_id = gid;
+                        b.row_in_group = row_count++;
+                        b.runs = truns;
+                        ib_blocks.push_back(b);
+                    }
                 }
             }
         }
+
+        if (row_count == 0)
+            return;
+
+        CollapsibleGroup grp;
+        grp.id = gid;
+        grp.title = ib_title.empty() ? "Summary" : ib_title;
+        grp.is_infobox = true;
+        grp.total_rows = row_count;
+        grp.preview_rows = 8;
+        groups.push_back(grp);
+
+        DocBlock tb;
+        tb.type = BLOCK_INFOBOX_TITLE;
+        tb.group_id = gid;
+        tb.row_in_group = -1;
+        append_run(tb.runs, grp.title, STYLE_BOLD, "", "");
+        blocks.push_back(tb);
+
+        for (size_t i = 0; i < ib_blocks.size(); i++)
+            blocks.push_back(ib_blocks[i]);
     }
 
     void handle_table(xmlNode *table)
     {
         std::string cls = get_attr(table, "class");
         if (has_any_skip_class(cls) || has_class(cls, "toc") ||
-            has_class(cls, "metadata") || has_class(cls, "box-"))
+            has_class(cls, "metadata") || cls.find("box-") != std::string::npos)
             return;
 
         if (cls.find("infobox") != std::string::npos || cls.find("vcard") != std::string::npos)
@@ -445,48 +497,81 @@ struct ParseCtx
             return;
         }
 
-        // Regular data table: compact readable rows (capped so huge tables stay manageable)
-        int emitted = 0;
-        const int MAX_TABLE_ROWS = 40;
-        for (xmlNode *c = table->children; c != NULL && emitted < MAX_TABLE_ROWS; c = c->next)
-        {
-            if (c->type != XML_ELEMENT_NODE) continue;
-            std::string tag = to_lower_ascii((const char *)c->name);
-            xmlNode *row_parent = (tag == "tbody" || tag == "thead") ? c->children : (tag == "tr" ? c : NULL);
-            if (!row_parent) continue;
+        std::vector<xmlNode *> rows;
+        std::string caption;
+        collect_table_rows(table, rows, caption);
+        if (rows.empty())
+            return;
 
-            for (xmlNode *tr = row_parent; tr != NULL && emitted < MAX_TABLE_ROWS; tr = (tag == "tr" ? NULL : tr->next))
+        int gid = next_group_id++;
+        std::vector<DocBlock> tbl_blocks;
+        int row_count = 0;
+        const int MAX_TABLE_ROWS = 120;
+
+        for (size_t i = 0; i < rows.size() && row_count < MAX_TABLE_ROWS; i++)
+        {
+            xmlNode *tr = rows[i];
+            std::string tr_cls = get_attr(tr, "class");
+            if (has_any_skip_class(tr_cls)) continue;
+
+            DocBlock b;
+            b.type = BLOCK_TABLE_ROW;
+            b.group_id = gid;
+
+            int non_empty_cells = 0;
+            for (xmlNode *cell = tr->children; cell != NULL; cell = cell->next)
             {
-                if (tr->type != XML_ELEMENT_NODE || to_lower_ascii((const char *)tr->name) != "tr")
-                    continue;
-                DocBlock b;
-                b.type = BLOCK_TABLE_ROW;
-                int col_idx = 0;
-                for (xmlNode *cell = tr->children; cell != NULL; cell = cell->next)
+                if (cell->type != XML_ELEMENT_NODE) continue;
+                std::string ctag = to_lower_ascii((const char *)cell->name);
+                if (ctag != "th" && ctag != "td") continue;
+
+                TableCell tc;
+                tc.is_header = (ctag == "th");
+                extract_inline(cell->children, tc.runs, tc.is_header ? STYLE_BOLD : STYLE_REGULAR, "", "");
+                normalize_runs(tc.runs);
+                if (!tc.runs.empty()) non_empty_cells++;
+                b.cells.push_back(tc);
+            }
+
+            if (non_empty_cells > 0)
+            {
+                // Populate fallback flattened runs as well (used for ultra-wide tables or plain-text search)
+                for (size_t c = 0; c < b.cells.size(); c++)
                 {
-                    if (cell->type != XML_ELEMENT_NODE) continue;
-                    std::string ctag = to_lower_ascii((const char *)cell->name);
-                    if (ctag != "th" && ctag != "td") continue;
-                    std::vector<TextRun> cruns;
-                    int st = (ctag == "th") ? STYLE_BOLD : STYLE_REGULAR;
-                    extract_inline(cell->children, cruns, st, "", "");
-                    normalize_runs(cruns);
-                    if (!cruns.empty())
-                    {
-                        if (col_idx > 0)
-                            append_run(b.runs, "  |  ", STYLE_REGULAR, "", "");
-                        for (size_t r = 0; r < cruns.size(); r++)
-                            b.runs.push_back(cruns[r]);
-                        col_idx++;
-                    }
+                    if (b.cells[c].runs.empty()) continue;
+                    if (!b.runs.empty())
+                        append_run(b.runs, "  |  ", STYLE_REGULAR, "", "");
+                    for (size_t r = 0; r < b.cells[c].runs.size(); r++)
+                        b.runs.push_back(b.cells[c].runs[r]);
                 }
-                if (!b.runs.empty())
-                {
-                    blocks.push_back(b);
-                    emitted++;
-                }
+                b.row_in_group = row_count++;
+                tbl_blocks.push_back(b);
             }
         }
+
+        if (row_count == 0)
+            return;
+
+        CollapsibleGroup grp;
+        grp.id = gid;
+        grp.title = caption.empty() ? "Table" : caption;
+        grp.is_infobox = false;
+        grp.total_rows = row_count;
+        grp.preview_rows = 10;
+        groups.push_back(grp);
+
+        if (!caption.empty())
+        {
+            DocBlock tb;
+            tb.type = BLOCK_TABLE_TITLE;
+            tb.group_id = gid;
+            tb.row_in_group = -1;
+            append_run(tb.runs, caption, STYLE_BOLD, "", "");
+            blocks.push_back(tb);
+        }
+
+        for (size_t i = 0; i < tbl_blocks.size(); i++)
+            blocks.push_back(tbl_blocks[i]);
     }
 
     std::string find_heading_anchor(xmlNode *hnode)
@@ -751,4 +836,5 @@ void parse_wikipedia_article(const WikiArticleRaw &raw, ParsedArticle &out)
 
     xmlFreeDoc(doc);
     out.blocks.swap(ctx.blocks);
+    out.groups.swap(ctx.groups);
 }

@@ -512,8 +512,216 @@ void draw_article_screen()
 
     char pbuf[48];
     snprintf(pbuf, sizeof(pbuf), "%d / %d", g_app.article_page + 1, total_p);
-    SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(nx_lbl, bby, page_lbl_w, bbh, pbuf, ALIGN_CENTER | VALIGN_MIDDLE);
+    draw_button(nx_lbl, bby, page_lbl_w, bbh, pbuf, false, total_p <= 1);
+}
+
+std::string section_name_for_page(int page_idx)
+{
+    std::string best = "Introduction";
+    int best_page = -1;
+    for (size_t i = 0; i < g_app.parsed_article.sections.size(); i++)
+    {
+        const WikiSection &sec = g_app.parsed_article.sections[i];
+        std::map<std::string, int>::const_iterator it = g_app.paginated.anchor_to_page.find(sec.anchor);
+        if (it != g_app.paginated.anchor_to_page.end())
+        {
+            if (it->second <= page_idx && it->second >= best_page)
+            {
+                best_page = it->second;
+                best = sec.number.empty() ? sec.title : (sec.number + " " + sec.title);
+            }
+        }
+    }
+    return best;
+}
+
+struct GotoPageLayout
+{
+    int pad;
+    int w;
+    int bar_x, bar_y, bar_w, bar_h;
+    int step_y, step_h, step_gap;
+    int act_y, act_h, act_gap;
+};
+
+GotoPageLayout compute_goto_layout()
+{
+    GotoPageLayout g;
+    int top_y = g_app.ui.header_bottom();
+    int avail_h = g_app.height - top_y;
+    g.pad = S(40);
+    g.w = std::min(g_app.width - 2 * g.pad, S(860));
+    g.pad = (g_app.width - g.w) / 2;
+
+    g.bar_x = g.pad;
+    g.bar_w = g.w;
+    g.bar_h = S(48);
+    g.step_h = S(58);
+    g.step_gap = S(10);
+    g.act_h = S(64);
+    g.act_gap = S(16);
+
+    int block_h = S(120) + g.bar_h + S(34) + g.step_h + S(32) + g.act_h;
+    int start_y = top_y + std::max(S(24), (avail_h - block_h) / 2);
+
+    g.bar_y = start_y + S(120);
+    g.step_y = g.bar_y + g.bar_h + S(34);
+    g.act_y = g.step_y + g.step_h + S(32);
+    return g;
+}
+
+void draw_goto_page_screen()
+{
+    ClearScreen();
+    draw_status_bar();
+
+    int top_y = g_app.ui.header_top();
+    int hh = g_app.ui.header_h;
+    int bh = g_app.ui.hdr_btn_h;
+
+    FillArea(0, top_y, g_app.width, hh, WHITE);
+    FillArea(0, top_y + hh - 2, g_app.width, 2, BLACK);
+    draw_button(S(18), top_y + (hh - bh) / 2, S(116), bh, "< Back", false);
+    SetFont(g_app.font_title, BLACK);
+    DrawTextRect(S(152), top_y, g_app.width - S(180), hh, "Go to Page", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+
+    int total_p = (int)g_app.paginated.pages.size();
+    if (total_p < 1) total_p = 1;
+    if (g_app.goto_target_page < 0) g_app.goto_target_page = 0;
+    if (g_app.goto_target_page >= total_p) g_app.goto_target_page = total_p - 1;
+
+    GotoPageLayout g = compute_goto_layout();
+    int pct = (total_p > 1) ? ((g_app.goto_target_page * 100) / (total_p - 1)) : 100;
+
+    // 1. Target page title & percentage
+    char title_buf[96];
+    snprintf(title_buf, sizeof(title_buf), "Page %d of %d   (%d%%)",
+             g_app.goto_target_page + 1, total_p, pct);
+    SetFont(g_app.font_title, BLACK);
+    DrawTextRect(g.pad, g.bar_y - S(114), g.w, S(44), title_buf, ALIGN_CENTER | VALIGN_MIDDLE);
+
+    // 2. Nearest section name preview
+    std::string sec_lbl = "Section: " + section_name_for_page(g_app.goto_target_page);
+    SetFont(g_app.font_regular, g_app.settings.color_mode ? 0x001D4E89 : 0x00444444);
+    DrawTextRect(g.pad, g.bar_y - S(62), g.w, S(38), sec_lbl.c_str(), ALIGN_CENTER | VALIGN_MIDDLE | DOTS);
+
+    // 3. Touchable progress bar
+    int accent = g_app.settings.color_mode ? 0x001D4E89 : BLACK;
+    int track_bg = g_app.settings.color_mode ? 0x00E6EFF8 : 0x00EEEEEE;
+    FillArea(g.bar_x, g.bar_y, g.bar_w, g.bar_h, track_bg);
+    DrawRect(g.bar_x, g.bar_y, g.bar_w, g.bar_h, BLACK);
+    DrawRect(g.bar_x + 1, g.bar_y + 1, g.bar_w - 2, g.bar_h - 2, BLACK);
+
+    int fill_w = (total_p > 1) ? ((g.bar_w - 4) * g_app.goto_target_page) / (total_p - 1) : (g.bar_w - 4);
+    if (fill_w > 0)
+        FillArea(g.bar_x + 2, g.bar_y + 2, fill_w, g.bar_h - 4, accent);
+
+    // Bold vertical thumb marker
+    int thumb_w = std::max(S(10), 8);
+    int thumb_x = g.bar_x + 2 + fill_w - thumb_w / 2;
+    if (thumb_x < g.bar_x + 2) thumb_x = g.bar_x + 2;
+    if (thumb_x > g.bar_x + g.bar_w - 2 - thumb_w) thumb_x = g.bar_x + g.bar_w - 2 - thumb_w;
+    FillArea(thumb_x, g.bar_y - S(6), thumb_w, g.bar_h + S(12), BLACK);
+    FillArea(thumb_x + 2, g.bar_y - S(4), thumb_w - 4, g.bar_h + S(8), WHITE);
+
+    // 4. Quick step buttons: First | -10 | -1 | +1 | +10 | Last
+    const char *step_labels[6] = {"First", "-10", "-1", "+1", "+10", "Last"};
+    bool step_disabled[6] = {
+        g_app.goto_target_page <= 0,
+        g_app.goto_target_page <= 0,
+        g_app.goto_target_page <= 0,
+        g_app.goto_target_page >= total_p - 1,
+        g_app.goto_target_page >= total_p - 1,
+        g_app.goto_target_page >= total_p - 1
+    };
+    int sw = (g.w - 5 * g.step_gap) / 6;
+    for (int i = 0; i < 6; i++)
+    {
+        draw_button(g.pad + i * (sw + g.step_gap), g.step_y, sw, g.step_h,
+                    step_labels[i], false, step_disabled[i]);
+    }
+
+    // 5. Action row: Type Page # | Go to Page X
+    int aw = (g.w - g.act_gap) / 2;
+    draw_button(g.pad, g.act_y, aw, g.act_h, "Type Page #...", false);
+    char go_lbl[48];
+    snprintf(go_lbl, sizeof(go_lbl), "Go to Page %d", g_app.goto_target_page + 1);
+    draw_button(g.pad + aw + g.act_gap, g.act_y, aw, g.act_h, go_lbl, true);
+}
+
+void draw_image_viewer_screen()
+{
+    ClearScreen();
+    draw_status_bar();
+
+    int top_y = g_app.ui.header_top();
+    int hh = g_app.ui.header_h;
+    int bh = g_app.ui.hdr_btn_h;
+    int by = top_y + (hh - bh) / 2;
+
+    FillArea(0, top_y, g_app.width, hh, WHITE);
+    FillArea(0, top_y + hh - 2, g_app.width, 2, BLACK);
+    draw_button(S(18), by, S(116), bh, "< Back", false);
+
+    int zoom_w = S(132);
+    draw_button(g_app.width - S(18) - zoom_w, by, zoom_w, bh,
+                g_app.viewer_zoomed ? "Fit" : "Zoom 2x", g_app.viewer_zoomed);
+
+    char vtitle[64];
+    if (g_app.viewer_src_w > 0 && g_app.viewer_src_h > 0)
+        snprintf(vtitle, sizeof(vtitle), "Image (%dx%d)", g_app.viewer_src_w, g_app.viewer_src_h);
+    else
+        snprintf(vtitle, sizeof(vtitle), "Image Viewer");
+    SetFont(g_app.font_title, BLACK);
+    DrawTextRect(S(152), top_y, g_app.width - S(152) - zoom_w - S(36), hh,
+                 vtitle, ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+
+    int cap_h = g_app.viewer_img_caption.empty() ? 0 : S(132);
+    int pad = S(16);
+    int area_x = pad;
+    int area_y = g_app.ui.header_bottom() + pad;
+    int area_w = std::max(120, g_app.width - 2 * pad);
+    int area_h = std::max(120, g_app.height - g_app.ui.header_bottom() - cap_h - 2 * pad);
+
+    if (g_app.viewer_bmp)
+    {
+        const ibitmap *b = g_app.viewer_bmp;
+        if (!g_app.viewer_zoomed || (b->width <= area_w && b->height <= area_h))
+        {
+            int bx = area_x + (area_w - b->width) / 2;
+            int by_img = area_y + (area_h - b->height) / 2;
+            DrawBitmap(bx, by_img, b);
+            DrawRect(bx - 1, by_img - 1, b->width + 2, b->height + 2, 0x00888888);
+        }
+        else
+        {
+            int vis_w = std::min(area_w, (int)b->width);
+            int vis_h = std::min(area_h, (int)b->height);
+            int max_sx = std::max(0, (int)b->width - vis_w);
+            int max_sy = std::max(0, (int)b->height - vis_h);
+            int sx = (int)(g_app.viewer_pan_x * max_sx + 0.5);
+            int sy = (int)(g_app.viewer_pan_y * max_sy + 0.5);
+            if (sx < 0) sx = 0;
+            if (sx > max_sx) sx = max_sx;
+            if (sy < 0) sy = 0;
+            if (sy > max_sy) sy = max_sy;
+
+            int dx = area_x + (area_w - vis_w) / 2;
+            int dy = area_y + (area_h - vis_h) / 2;
+            DrawBitmapArea(dx, dy, b, sx, sy, vis_w, vis_h);
+            DrawRect(dx - 1, dy - 1, vis_w + 2, vis_h + 2, BLACK);
+        }
+    }
+
+    if (cap_h > 0)
+    {
+        int cy = g_app.height - cap_h;
+        FillArea(0, cy, g_app.width, cap_h, g_app.settings.color_mode ? 0x00F5F7FA : 0x00F6F6F6);
+        FillArea(0, cy, g_app.width, 1, 0x00AAAAAA);
+        SetFont(g_app.font_small, 0x00222222);
+        DrawTextRect(S(24), cy + S(12), g_app.width - S(48), cap_h - S(24),
+                     g_app.viewer_img_caption.c_str(), ALIGN_LEFT | VALIGN_TOP | DOTS);
+    }
 }
 
 void draw_toc_screen()
@@ -922,6 +1130,25 @@ void on_custom_lang_keyboard_done(char *text)
             ("Active Wikipedia: " + g_app.settings.lang + ".wikipedia.org").c_str(), 2000);
 }
 
+void on_goto_page_keyboard_done(char *text)
+{
+    if (!text || !text[0])
+    {
+        ui_draw_current_screen(true);
+        return;
+    }
+    int total_p = (int)g_app.paginated.pages.size();
+    if (total_p < 1) total_p = 1;
+    int p = atoi(text);
+    if (p < 1) p = 1;
+    if (p > total_p) p = total_p;
+
+    g_app.article_page = p - 1;
+    storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
+    g_app.state = STATE_ARTICLE;
+    ui_draw_current_screen(true);
+}
+
 // ============================================================================
 // Tap handlers per screen
 // ============================================================================
@@ -1102,14 +1329,7 @@ void handle_article_tap(int x, int y)
         }
         if (x >= save_x - S(4))
         {
-            g_app.article_saved = !g_app.article_saved;
-            storage_set_article_saved(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_saved);
-            refresh_home_lists();
-            ui_draw_current_screen(false);
-            Message(ICON_INFORMATION,
-                    g_app.article_saved ? "Saved offline" : "Removed from Saved",
-                    g_app.article_saved ? "This article is now kept offline." : "Article unmarked from Saved list.",
-                    1600);
+            toggle_save_current_article();
             return;
         }
         return;
@@ -1133,6 +1353,16 @@ void handle_article_tap(int x, int y)
         if (x >= nx_next - S(4))
         {
             ui_handle_next_key();
+            return;
+        }
+        if (x >= nx_lbl && x < nx_next - S(4))
+        {
+            if (g_app.paginated.pages.size() > 1)
+            {
+                g_app.goto_target_page = g_app.article_page;
+                g_app.state = STATE_GOTO_PAGE;
+                ui_draw_current_screen(true);
+            }
             return;
         }
         if (x >= nx_prev - S(4) && x < nx_lbl)
@@ -1171,7 +1401,7 @@ void handle_article_tap(int x, int y)
         return;
     }
 
-    // 3. Reading area: first check wikilink hitboxes!
+    // 3. Reading area: first check wikilink hitboxes, then inline images!
     if (g_app.has_article && g_app.article_page >= 0 &&
         g_app.article_page < (int)g_app.paginated.pages.size())
     {
@@ -1199,6 +1429,26 @@ void handle_article_tap(int x, int y)
                 }
             }
         }
+
+        for (size_t i = 0; i < pg.toggles.size(); i++)
+        {
+            const PageToggleHitbox &thb = pg.toggles[i];
+            if (x >= thb.x && x <= thb.x + thb.w && y >= thb.y && y <= thb.y + thb.h)
+            {
+                toggle_collapsible_group(thb.group_id);
+                return;
+            }
+        }
+
+        for (size_t i = 0; i < pg.images.size(); i++)
+        {
+            const PageImageSlot &slot = pg.images[i];
+            if (x >= slot.x && x <= slot.x + slot.w && y >= slot.y && y <= slot.y + slot.h)
+            {
+                open_image_viewer(slot.url, slot.caption);
+                return;
+            }
+        }
     }
 
     // 4. Edge tap page navigation (left 28% = Prev, right 28% = Next)
@@ -1206,6 +1456,148 @@ void handle_article_tap(int x, int y)
         ui_handle_prev_key();
     else if (x > (g_app.width * 72) / 100)
         ui_handle_next_key();
+}
+
+void handle_image_viewer_tap(int x, int y)
+{
+    int hb = g_app.ui.header_bottom();
+    if (y < hb)
+    {
+        int zoom_w = S(132);
+        if (x < S(160))
+        {
+            close_image_viewer();
+            g_app.state = STATE_ARTICLE;
+            ui_draw_current_screen(true);
+            return;
+        }
+        if (x >= g_app.width - S(18) - zoom_w)
+        {
+            g_app.viewer_zoomed = !g_app.viewer_zoomed;
+            if (!g_app.viewer_zoomed)
+            {
+                g_app.viewer_pan_x = 0.5;
+                g_app.viewer_pan_y = 0.5;
+            }
+            rebuild_image_viewer_bitmap();
+            ui_draw_current_screen(true);
+            return;
+        }
+        return;
+    }
+
+    int cap_h = g_app.viewer_img_caption.empty() ? 0 : S(132);
+    int pad = S(16);
+    int area_x = pad;
+    int area_y = hb + pad;
+    int area_w = std::max(120, g_app.width - 2 * pad);
+    int area_h = std::max(120, g_app.height - hb - cap_h - 2 * pad);
+
+    if (y >= area_y && y <= area_y + area_h && x >= area_x && x <= area_x + area_w)
+    {
+        double rx = (double)(x - area_x) / (double)area_w;
+        double ry = (double)(y - area_y) / (double)area_h;
+        if (rx < 0.0) rx = 0.0;
+        if (rx > 1.0) rx = 1.0;
+        if (ry < 0.0) ry = 0.0;
+        if (ry > 1.0) ry = 1.0;
+
+        if (!g_app.viewer_zoomed)
+        {
+            g_app.viewer_zoomed = true;
+            g_app.viewer_pan_x = rx;
+            g_app.viewer_pan_y = ry;
+            rebuild_image_viewer_bitmap();
+            ui_draw_current_screen(true);
+        }
+        else
+        {
+            // Shift pan smoothly toward the tapped point
+            g_app.viewer_pan_x += (rx - 0.5) * 0.65;
+            g_app.viewer_pan_y += (ry - 0.5) * 0.65;
+            if (g_app.viewer_pan_x < 0.0) g_app.viewer_pan_x = 0.0;
+            if (g_app.viewer_pan_x > 1.0) g_app.viewer_pan_x = 1.0;
+            if (g_app.viewer_pan_y < 0.0) g_app.viewer_pan_y = 0.0;
+            if (g_app.viewer_pan_y > 1.0) g_app.viewer_pan_y = 1.0;
+            ui_draw_current_screen(false);
+        }
+    }
+}
+
+void handle_goto_page_tap(int x, int y)
+{
+    if (y < g_app.ui.header_bottom())
+    {
+        if (x < S(160))
+        {
+            g_app.state = STATE_ARTICLE;
+            ui_draw_current_screen(true);
+        }
+        return;
+    }
+
+    int total_p = (int)g_app.paginated.pages.size();
+    if (total_p < 1) total_p = 1;
+    GotoPageLayout g = compute_goto_layout();
+
+    // 1. Progress bar tap (generous vertical tolerance +/- 16px)
+    if (y >= g.bar_y - S(16) && y <= g.bar_y + g.bar_h + S(16) &&
+        x >= g.bar_x - S(12) && x <= g.bar_x + g.bar_w + S(12))
+    {
+        double ratio = (double)(x - g.bar_x) / (double)std::max(1, g.bar_w);
+        if (ratio < 0.0) ratio = 0.0;
+        if (ratio > 1.0) ratio = 1.0;
+        int tgt = (int)(ratio * (total_p - 1) + 0.5);
+        if (tgt != g_app.goto_target_page)
+        {
+            g_app.goto_target_page = tgt;
+            ui_draw_current_screen(false);
+        }
+        return;
+    }
+
+    // 2. Quick step buttons: First | -10 | -1 | +1 | +10 | Last
+    if (y >= g.step_y && y <= g.step_y + g.step_h && x >= g.pad && x <= g.pad + g.w)
+    {
+        int sw = (g.w - 5 * g.step_gap) / 6;
+        int idx = (x - g.pad) / (sw + g.step_gap);
+        int nxt = g_app.goto_target_page;
+        if (idx == 0) nxt = 0;
+        else if (idx == 1) nxt -= 10;
+        else if (idx == 2) nxt -= 1;
+        else if (idx == 3) nxt += 1;
+        else if (idx == 4) nxt += 10;
+        else if (idx == 5) nxt = total_p - 1;
+
+        if (nxt < 0) nxt = 0;
+        if (nxt >= total_p) nxt = total_p - 1;
+        if (nxt != g_app.goto_target_page)
+        {
+            g_app.goto_target_page = nxt;
+            ui_draw_current_screen(false);
+        }
+        return;
+    }
+
+    // 3. Action buttons: Type Page # | Go to Page X
+    if (y >= g.act_y && y <= g.act_y + g.act_h && x >= g.pad && x <= g.pad + g.w)
+    {
+        int aw = (g.w - g.act_gap) / 2;
+        if (x < g.pad + aw + g.act_gap / 2)
+        {
+            snprintf(g_app.kbd_buf, sizeof(g_app.kbd_buf), "%d", g_app.goto_target_page + 1);
+            char prompt[64];
+            snprintf(prompt, sizeof(prompt), "Go to page (1 - %d)", total_p);
+            OpenKeyboard(prompt, g_app.kbd_buf, 8, KBD_NUMERIC, on_goto_page_keyboard_done);
+        }
+        else
+        {
+            g_app.article_page = g_app.goto_target_page;
+            storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
+            g_app.state = STATE_ARTICLE;
+            ui_draw_current_screen(true);
+        }
+    }
 }
 
 void handle_toc_tap(int x, int y)
@@ -1470,11 +1862,13 @@ void ui_draw_current_screen(bool full_refresh)
 {
     switch (g_app.state)
     {
-    case STATE_HOME:     draw_home_screen(); break;
-    case STATE_ARTICLE:  draw_article_screen(); break;
-    case STATE_TOC:      draw_toc_screen(); break;
-    case STATE_LANGS:    draw_langs_screen(); break;
-    case STATE_SETTINGS: draw_settings_screen(); break;
+    case STATE_HOME:      draw_home_screen(); break;
+    case STATE_ARTICLE:   draw_article_screen(); break;
+    case STATE_TOC:       draw_toc_screen(); break;
+    case STATE_LANGS:     draw_langs_screen(); break;
+    case STATE_SETTINGS:  draw_settings_screen(); break;
+    case STATE_GOTO_PAGE:  draw_goto_page_screen(); break;
+    case STATE_IMAGE_VIEW: draw_image_viewer_screen(); break;
     }
 
     if (full_refresh)
@@ -1526,11 +1920,13 @@ void ui_handle_tap(int x, int y)
 
     switch (g_app.state)
     {
-    case STATE_HOME:     handle_home_tap(x, y); break;
-    case STATE_ARTICLE:  handle_article_tap(x, y); break;
-    case STATE_TOC:      handle_toc_tap(x, y); break;
-    case STATE_LANGS:    handle_langs_tap(x, y); break;
-    case STATE_SETTINGS: handle_settings_tap(x, y); break;
+    case STATE_HOME:      handle_home_tap(x, y); break;
+    case STATE_ARTICLE:   handle_article_tap(x, y); break;
+    case STATE_TOC:       handle_toc_tap(x, y); break;
+    case STATE_LANGS:     handle_langs_tap(x, y); break;
+    case STATE_SETTINGS:  handle_settings_tap(x, y); break;
+    case STATE_GOTO_PAGE:  handle_goto_page_tap(x, y); break;
+    case STATE_IMAGE_VIEW: handle_image_viewer_tap(x, y); break;
     }
 }
 
@@ -1596,6 +1992,14 @@ void ui_handle_prev_key()
             ui_draw_current_screen(true);
         }
     }
+    else if (g_app.state == STATE_GOTO_PAGE)
+    {
+        if (g_app.goto_target_page > 0)
+        {
+            g_app.goto_target_page--;
+            ui_draw_current_screen(false);
+        }
+    }
 }
 
 void ui_handle_next_key()
@@ -1639,11 +2043,27 @@ void ui_handle_next_key()
             ui_draw_current_screen(true);
         }
     }
+    else if (g_app.state == STATE_GOTO_PAGE)
+    {
+        int total_p = (int)g_app.paginated.pages.size();
+        if (g_app.goto_target_page + 1 < total_p)
+        {
+            g_app.goto_target_page++;
+            ui_draw_current_screen(false);
+        }
+    }
 }
 
 void ui_handle_back_key()
 {
-    if (g_app.state == STATE_TOC)
+    if (g_app.state == STATE_IMAGE_VIEW)
+    {
+        close_image_viewer();
+        g_app.state = STATE_ARTICLE;
+        ui_draw_current_screen(true);
+        return;
+    }
+    if (g_app.state == STATE_TOC || g_app.state == STATE_GOTO_PAGE)
     {
         g_app.state = STATE_ARTICLE;
         ui_draw_current_screen(true);

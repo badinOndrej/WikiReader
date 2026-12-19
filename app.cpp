@@ -4,8 +4,10 @@
 #include "utils.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 
 AppContext g_app;
 
@@ -59,7 +61,9 @@ AppContext::AppContext()
       home_tab(TAB_SAVED), home_page(0),
       has_article(false), article_page(0), article_saved(false),
       article_from_cache_only(false), partial_flip_count(0),
-      toc_page(0), langs_page(0), langs_for_article(false)
+      toc_page(0), langs_page(0), goto_target_page(0), langs_for_article(false),
+      viewer_bmp(NULL), viewer_src_w(0), viewer_src_h(0),
+      viewer_zoomed(false), viewer_pan_x(0.5), viewer_pan_y(0.5)
 {
     memset(kbd_buf, 0, sizeof(kbd_buf));
 }
@@ -124,6 +128,8 @@ void handle_orientation_change(int new_orientation)
 
     // Re-decode cached images for the new viewport aspect/width
     image_memcache_clear();
+    if (g_app.state == STATE_IMAGE_VIEW)
+        rebuild_image_viewer_bitmap();
 
     if (g_app.has_article)
     {
@@ -135,7 +141,8 @@ void handle_orientation_change(int new_orientation)
         if (ah < 160) ah = 160;
 
         paginate_article(g_app.parsed_article, g_app.reader_fonts, ax, ay, aw, ah,
-                         g_app.settings.show_images, g_app.settings.color_mode, g_app.ui.scale, g_app.paginated);
+                         g_app.settings.show_images, g_app.settings.color_mode, g_app.ui.scale,
+                         g_app.expanded_groups, g_app.paginated);
 
         int max_p = (int)g_app.paginated.pages.size() - 1;
         if (max_p < 0) max_p = 0;
@@ -148,6 +155,35 @@ void handle_orientation_change(int new_orientation)
 
     // Clamp overlay/home list page indices safely in ui_draw_current_screen
     g_app.partial_flip_count = 0;
+    ui_draw_current_screen(true);
+}
+
+void toggle_collapsible_group(int group_id)
+{
+    if (!g_app.has_article || group_id <= 0) return;
+
+    if (g_app.expanded_groups.count(group_id))
+        g_app.expanded_groups.erase(group_id);
+    else
+        g_app.expanded_groups.insert(group_id);
+
+    int prev_page = g_app.article_page;
+
+    int ax = g_app.ui.reader_margin_x;
+    int ay = g_app.ui.reader_top_bottom() + g_app.ui.reader_margin_y;
+    int aw = g_app.width - 2 * g_app.ui.reader_margin_x;
+    int ah = g_app.height - g_app.ui.reader_top_bottom() - g_app.ui.reader_bot_h - 2 * g_app.ui.reader_margin_y;
+    if (aw < 160) aw = 160;
+    if (ah < 160) ah = 160;
+
+    paginate_article(g_app.parsed_article, g_app.reader_fonts, ax, ay, aw, ah,
+                     g_app.settings.show_images, g_app.settings.color_mode, g_app.ui.scale,
+                     g_app.expanded_groups, g_app.paginated);
+
+    int max_p = (int)g_app.paginated.pages.size() - 1;
+    if (max_p < 0) max_p = 0;
+    g_app.article_page = std::min(prev_page, max_p);
+    if (g_app.article_page < 0) g_app.article_page = 0;
     ui_draw_current_screen(true);
 }
 
@@ -170,7 +206,8 @@ void reload_reader_fonts_and_repaginate()
         if (ah < 160) ah = 160;
 
         paginate_article(g_app.parsed_article, g_app.reader_fonts, ax, ay, aw, ah,
-                         g_app.settings.show_images, g_app.settings.color_mode, g_app.ui.scale, g_app.paginated);
+                         g_app.settings.show_images, g_app.settings.color_mode, g_app.ui.scale,
+                         g_app.expanded_groups, g_app.paginated);
 
         int max_p = (int)g_app.paginated.pages.size() - 1;
         if (max_p < 0) max_p = 0;
@@ -246,6 +283,7 @@ void open_article(const std::string &lang, const std::string &title,
     }
 
     image_memcache_clear();
+    g_app.expanded_groups.clear();
 
     g_app.raw_article = raw;
     g_app.article_saved = is_saved;
@@ -263,7 +301,8 @@ void open_article(const std::string &lang, const std::string &title,
     if (ah < 160) ah = 160;
 
     paginate_article(g_app.parsed_article, g_app.reader_fonts, ax, ay, aw, ah,
-                     g_app.settings.show_images, g_app.settings.color_mode, g_app.ui.scale, g_app.paginated);
+                     g_app.settings.show_images, g_app.settings.color_mode, g_app.ui.scale,
+                     g_app.expanded_groups, g_app.paginated);
 
     int max_p = (int)g_app.paginated.pages.size() - 1;
     if (max_p < 0) max_p = 0;
@@ -291,10 +330,116 @@ void open_article(const std::string &lang, const std::string &title,
     g_app.partial_flip_count = 0;
     g_app.state = STATE_ARTICLE;
 
+    // If this article is saved offline and was freshly refreshed, keep its pinned image list in sync
+    if (g_app.article_saved && force_refresh)
+    {
+        std::vector<std::string> urls;
+        std::set<std::string> seen;
+        for (size_t i = 0; i < g_app.parsed_article.blocks.size(); i++)
+        {
+            const DocBlock &b = g_app.parsed_article.blocks[i];
+            if (b.type == BLOCK_IMAGE && !b.image_url.empty() && !seen.count(b.image_url))
+            {
+                seen.insert(b.image_url);
+                urls.push_back(b.image_url);
+            }
+        }
+        storage_set_saved_article_images(raw.lang, raw.title, urls);
+    }
+
     storage_add_history(raw.lang, raw.title, raw.display_title);
     refresh_home_lists();
 
     ui_draw_current_screen(true);
+}
+
+void toggle_save_current_article()
+{
+    if (!g_app.has_article) return;
+
+    g_app.article_saved = !g_app.article_saved;
+    storage_set_article_saved(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_saved);
+
+    if (!g_app.article_saved)
+    {
+        refresh_home_lists();
+        ui_draw_current_screen(false);
+        Message(ICON_INFORMATION, "Removed from Saved", "Article unmarked from Saved list.", 1600);
+        return;
+    }
+
+    // Collect unique inline image URLs belonging to this article
+    std::vector<std::string> urls;
+    std::set<std::string> seen;
+    for (size_t i = 0; i < g_app.parsed_article.blocks.size(); i++)
+    {
+        const DocBlock &b = g_app.parsed_article.blocks[i];
+        if (b.type == BLOCK_IMAGE && !b.image_url.empty() && !seen.count(b.image_url))
+        {
+            seen.insert(b.image_url);
+            urls.push_back(b.image_url);
+        }
+    }
+
+    // Pin these image URLs so cache pruning / Clear Cache never deletes them
+    storage_set_saved_article_images(g_app.raw_article.lang, g_app.raw_article.title, urls);
+
+    // Prefetch uncached images when inline images are enabled and network is already connected
+    int already_cached = 0;
+    std::vector<std::string> missing;
+    for (size_t i = 0; i < urls.size(); i++)
+    {
+        if (storage_has_cached_image(urls[i]))
+            already_cached++;
+        else
+            missing.push_back(urls[i]);
+    }
+
+    const int MAX_PREFETCH_IMAGES = 40;
+    int fetched = 0;
+    int target = std::min((int)missing.size(), MAX_PREFETCH_IMAGES);
+
+    iv_netinfo *ni = NetInfo();
+    bool online = (ni && ni->connected != 0);
+
+    if (g_app.settings.show_images && target > 0 && online)
+    {
+        for (int i = 0; i < target; i++)
+        {
+            char msg[96];
+            snprintf(msg, sizeof(msg), "Saving offline: image %d / %d...", i + 1, target);
+            ui_show_status_banner(msg);
+
+            std::vector<uint8_t> bytes;
+            std::string err;
+            if (wiki_fetch_binary(missing[(size_t)i], bytes, &err) && !bytes.empty())
+            {
+                storage_put_cached_image(missing[(size_t)i], bytes);
+                fetched++;
+            }
+        }
+    }
+
+    refresh_home_lists();
+    ui_draw_current_screen(true);
+
+    char done_msg[128];
+    int total_cached = already_cached + fetched;
+    if (!g_app.settings.show_images || urls.empty())
+    {
+        snprintf(done_msg, sizeof(done_msg), "Article saved for offline reading.");
+    }
+    else if (!online && target > 0)
+    {
+        snprintf(done_msg, sizeof(done_msg), "Saved offline (text + %d/%d cached images; connect Wi-Fi to fetch more).",
+                 total_cached, (int)urls.size());
+    }
+    else
+    {
+        snprintf(done_msg, sizeof(done_msg), "Saved offline with %d / %d images cached.",
+                 total_cached, (int)urls.size());
+    }
+    Message(ICON_INFORMATION, "Saved offline", done_msg, 2000);
 }
 
 void perform_search(const std::string &query)
@@ -374,9 +519,144 @@ void init_app()
     SetWeakTimer("wiki_status_tick", status_bar_timer_cb, 30000);
 }
 
+void close_image_viewer()
+{
+    if (g_app.viewer_bmp)
+    {
+        free(g_app.viewer_bmp);
+        g_app.viewer_bmp = NULL;
+    }
+    g_app.viewer_img_bytes.clear();
+    g_app.viewer_img_url.clear();
+    g_app.viewer_img_caption.clear();
+    g_app.viewer_src_w = 0;
+    g_app.viewer_src_h = 0;
+    g_app.viewer_zoomed = false;
+    g_app.viewer_pan_x = 0.5;
+    g_app.viewer_pan_y = 0.5;
+}
+
+void rebuild_image_viewer_bitmap()
+{
+    if (g_app.viewer_bmp)
+    {
+        free(g_app.viewer_bmp);
+        g_app.viewer_bmp = NULL;
+    }
+    if (g_app.viewer_img_bytes.empty()) return;
+
+    int cap_h = g_app.viewer_img_caption.empty() ? 0 : g_app.ui.sc(132);
+    int pad = g_app.ui.sc(16);
+    int area_w = std::max(120, g_app.width - 2 * pad);
+    int area_h = std::max(120, g_app.height - g_app.ui.header_bottom() - cap_h - 2 * pad);
+
+    int target_w = g_app.viewer_zoomed ? (area_w * 2) : area_w;
+    int target_h = g_app.viewer_zoomed ? (area_h * 2) : area_h;
+    double max_up = g_app.viewer_zoomed ? 8.0 : 4.0;
+
+    g_app.viewer_bmp = decode_and_scale_image(g_app.viewer_img_bytes, target_w, target_h,
+                                              g_app.settings.color_mode, max_up,
+                                              &g_app.viewer_src_w, &g_app.viewer_src_h);
+}
+
+void open_image_viewer(const std::string &url, const std::string &caption)
+{
+    if (url.empty()) return;
+    close_image_viewer();
+
+    g_app.viewer_img_url = url;
+    g_app.viewer_img_caption = caption;
+    g_app.viewer_zoomed = false;
+    g_app.viewer_pan_x = 0.5;
+    g_app.viewer_pan_y = 0.5;
+
+    std::string hires_cache_key = "hires:" + url;
+    bool have_bytes = false;
+
+    if (storage_get_cached_image(hires_cache_key, g_app.viewer_img_bytes) && !g_app.viewer_img_bytes.empty())
+    {
+        have_bytes = true;
+    }
+
+    iv_netinfo *ni = NetInfo();
+    bool online = (ni && ni->connected != 0);
+
+    if (!have_bytes && online)
+    {
+        std::vector<std::string> candidates = wiki_hires_image_candidates(url);
+        if (!candidates.empty())
+        {
+            ui_show_status_banner("Loading high-resolution image...");
+            for (size_t i = 0; i < candidates.size(); i++)
+            {
+                std::vector<uint8_t> bytes;
+                if (storage_get_cached_image(candidates[i], bytes) && !bytes.empty())
+                {
+                    g_app.viewer_img_bytes.swap(bytes);
+                    storage_put_cached_image(hires_cache_key, g_app.viewer_img_bytes);
+                    have_bytes = true;
+                    break;
+                }
+                std::string err;
+                if (wiki_fetch_binary(candidates[i], bytes, &err) && !bytes.empty())
+                {
+                    // Verify it actually decodes (not an HTML error page)
+                    ibitmap *probe = decode_and_scale_image(bytes, 32, 32, true, 1.0);
+                    if (probe)
+                    {
+                        free(probe);
+                        g_app.viewer_img_bytes.swap(bytes);
+                        storage_put_cached_image(hires_cache_key, g_app.viewer_img_bytes);
+                        have_bytes = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!have_bytes)
+    {
+        if (storage_get_cached_image(url, g_app.viewer_img_bytes) && !g_app.viewer_img_bytes.empty())
+            have_bytes = true;
+    }
+
+    if (!have_bytes && online)
+    {
+        ui_show_status_banner("Loading image...");
+        std::string err;
+        if (wiki_fetch_binary(url, g_app.viewer_img_bytes, &err) && !g_app.viewer_img_bytes.empty())
+        {
+            storage_put_cached_image(url, g_app.viewer_img_bytes);
+            have_bytes = true;
+        }
+    }
+
+    if (!have_bytes)
+    {
+        close_image_viewer();
+        ui_draw_current_screen(true);
+        Message(ICON_WARNING, "Image unavailable", "This image is not cached offline.", 2000);
+        return;
+    }
+
+    rebuild_image_viewer_bitmap();
+    if (!g_app.viewer_bmp)
+    {
+        close_image_viewer();
+        ui_draw_current_screen(true);
+        Message(ICON_ERROR, "Image error", "Could not decode image.", 2000);
+        return;
+    }
+
+    g_app.state = STATE_IMAGE_VIEW;
+    ui_draw_current_screen(true);
+}
+
 void shutdown_app()
 {
     ClearTimer(status_bar_timer_cb);
+    close_image_viewer();
     if (g_app.has_article)
     {
         storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);

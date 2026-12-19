@@ -25,6 +25,25 @@ struct TextRun
     TextRun() : style(STYLE_REGULAR) {}
 };
 
+struct TableCell
+{
+    bool is_header;
+    std::vector<TextRun> runs;
+
+    TableCell() : is_header(false) {}
+};
+
+struct CollapsibleGroup
+{
+    int id;
+    std::string title;
+    bool is_infobox;
+    int total_rows;
+    int preview_rows;
+
+    CollapsibleGroup() : id(0), is_infobox(false), total_rows(0), preview_rows(8) {}
+};
+
 enum BlockType
 {
     BLOCK_HEADING,
@@ -34,7 +53,9 @@ enum BlockType
     BLOCK_NOTE,
     BLOCK_PRE,
     BLOCK_INFOBOX_TITLE,
+    BLOCK_INFOBOX_SUBHEADER,
     BLOCK_INFOBOX_ROW,
+    BLOCK_TABLE_TITLE,
     BLOCK_TABLE_ROW,
     BLOCK_IMAGE
 };
@@ -43,14 +64,17 @@ struct DocBlock
 {
     BlockType type;
     int level;                // heading level (1..4) or list indent level (0..3)
+    int group_id;             // >0 if part of a collapsible infobox/table
+    int row_in_group;         // 0-based row index within group (-1 for title)
     std::string anchor;       // heading/section anchor id
     std::string bullet;       // e.g. "• " or "1. "
     std::string label;        // infobox row key (bold)
     std::vector<TextRun> runs;
+    std::vector<TableCell> cells; // structured columns for BLOCK_TABLE_ROW
     std::string image_url;    // for BLOCK_IMAGE
     std::string caption;      // for BLOCK_IMAGE
 
-    DocBlock() : type(BLOCK_PARAGRAPH), level(0) {}
+    DocBlock() : type(BLOCK_PARAGRAPH), level(0), group_id(0), row_in_group(-1) {}
 };
 
 struct ParsedArticle
@@ -59,6 +83,7 @@ struct ParsedArticle
     std::string title;
     std::string display_title;
     std::vector<DocBlock> blocks;
+    std::vector<CollapsibleGroup> groups;
     std::vector<WikiSection> sections;
     std::vector<WikiLangLink> langlinks;
 };

@@ -890,9 +890,10 @@ int DialogSynchro(int, const char *title, const char *text, const char *b1, cons
     return 0;
 }
 
-void OpenKeyboard(const char *title, char *buffer, int maxlen, int, iv_keyboardhandler cb)
+void OpenKeyboard(const char *title, char *buffer, int maxlen, int flags, iv_keyboardhandler cb)
 {
     std::string text = buffer ? buffer : "";
+    bool numeric_only = (flags == KBD_NUMERIC);
     int box_w = std::min(g_screen_w - 80, 780);
     int box_h = 280;
     int bx = (g_screen_w - box_w) / 2;
@@ -957,9 +958,20 @@ void OpenKeyboard(const char *title, char *buffer, int maxlen, int, iv_keyboardh
             else if (ev.type == SDL_WINDOWEVENT) draw_kbd();
             else if (ev.type == SDL_TEXTINPUT)
             {
-                if ((int)(text.size() + strlen(ev.text.text)) < maxlen)
+                std::string chunk = ev.text.text;
+                if (numeric_only)
                 {
-                    text += ev.text.text;
+                    std::string digits;
+                    for (size_t i = 0; i < chunk.size(); i++)
+                    {
+                        if (chunk[i] >= '0' && chunk[i] <= '9')
+                            digits.push_back(chunk[i]);
+                    }
+                    chunk.swap(digits);
+                }
+                if (!chunk.empty() && (int)(text.size() + chunk.size()) < maxlen)
+                {
+                    text += chunk;
                     draw_kbd();
                 }
             }

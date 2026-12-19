@@ -343,6 +343,78 @@ bool wiki_fetch_binary(const std::string &url, std::vector<uint8_t> &out_bytes,
     return !out_bytes.empty();
 }
 
+namespace
+{
+// Wikimedia official $wgThumbnailSteps (non-standard widths risk HTTP 429)
+int snap_wikimedia_step(int desired)
+{
+    static const int STEPS[] = {120, 250, 330, 500, 960, 1280, 1920};
+    int best = STEPS[0];
+    for (size_t i = 0; i < sizeof(STEPS) / sizeof(STEPS[0]); i++)
+    {
+        if (STEPS[i] <= desired)
+            best = STEPS[i];
+    }
+    return best;
+}
+
+bool parse_wikimedia_thumb_width(const std::string &u, size_t &num_start, size_t &px_pos, int &out_w)
+{
+    if (u.find("/thumb/") == std::string::npos) return false;
+    size_t last_slash = u.rfind('/');
+    if (last_slash == std::string::npos || last_slash + 1 >= u.size()) return false;
+
+    size_t p = u.find("px-", last_slash + 1);
+    if (p == std::string::npos || p <= last_slash + 1) return false;
+
+    // Scan backwards from "px-" to capture digits even after prefixes like "page1-250px-"
+    size_t dstart = p;
+    while (dstart > last_slash + 1 && u[dstart - 1] >= '0' && u[dstart - 1] <= '9')
+        dstart--;
+    if (dstart == p) return false;
+    if (dstart > last_slash + 1 && u[dstart - 1] != '-') return false;
+
+    int w = atoi(u.substr(dstart, p - dstart).c_str());
+    if (w <= 0) return false;
+
+    num_start = dstart;
+    px_pos = p;
+    out_w = w;
+    return true;
+}
+
+std::string rewrite_wikimedia_thumb_width(const std::string &u, int target_step)
+{
+    size_t num_start = 0, px_pos = 0;
+    int cur_w = 0;
+    if (!parse_wikimedia_thumb_width(u, num_start, px_pos, cur_w))
+        return u;
+    if (cur_w == target_step)
+        return u;
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%d", target_step);
+    return u.substr(0, num_start) + buf + u.substr(px_pos);
+}
+
+std::string derive_wikimedia_original_url(const std::string &u)
+{
+    // Convert .../commons/thumb/a/ab/File.jpg/250px-File.jpg -> .../commons/a/ab/File.jpg
+    // Only for direct raster formats (.jpg/.jpeg/.png) so we never pull raw .svg/.tif/.pdf
+    size_t thumb_pos = u.find("/thumb/");
+    if (thumb_pos == std::string::npos) return "";
+    size_t last_slash = u.rfind('/');
+    if (last_slash == std::string::npos || last_slash <= thumb_pos + 7) return "";
+
+    std::string orig = u.substr(0, thumb_pos) + "/" + u.substr(thumb_pos + 7, last_slash - (thumb_pos + 7));
+    std::string low = to_lower_ascii(orig);
+    size_t n = low.size();
+    bool ok_ext = (n > 4 && low.compare(n - 4, 4, ".jpg") == 0) ||
+                  (n > 5 && low.compare(n - 5, 5, ".jpeg") == 0) ||
+                  (n > 4 && low.compare(n - 4, 4, ".png") == 0);
+    return ok_ext ? orig : "";
+}
+} // namespace
+
 std::string wiki_normalize_image_url(const std::string &raw_url, int max_width_px)
 {
     std::string u = trim_whitespace(raw_url);
@@ -355,38 +427,47 @@ std::string wiki_normalize_image_url(const std::string &raw_url, int max_width_p
     if (u.compare(0, 7, "http://") != 0 && u.compare(0, 8, "https://") != 0)
         return "";
 
-    // If it's a Wikimedia /thumb/ URL with a pixel width larger than max_width_px, cap it
-    size_t thumb_pos = u.find("/thumb/");
-    if (thumb_pos != std::string::npos && max_width_px > 0)
+    size_t num_start = 0, px_pos = 0;
+    int cur_w = 0;
+    if (max_width_px > 0 && parse_wikimedia_thumb_width(u, num_start, px_pos, cur_w))
     {
-        size_t last_slash = u.rfind('/');
-        if (last_slash != std::string::npos && last_slash + 1 < u.size())
-        {
-            size_t px_pos = u.find("px-", last_slash + 1);
-            if (px_pos != std::string::npos && px_pos > last_slash + 1)
-            {
-                std::string num_str = u.substr(last_slash + 1, px_pos - (last_slash + 1));
-                bool all_digits = !num_str.empty();
-                for (size_t i = 0; i < num_str.size(); i++)
-                {
-                    if (num_str[i] < '0' || num_str[i] > '9') { all_digits = false; break; }
-                }
-                if (all_digits)
-                {
-                    int w = atoi(num_str.c_str());
-                    if (w > max_width_px || w < 220)
-                    {
-                        int target = (w > max_width_px) ? max_width_px : std::min(max_width_px, 360);
-                        char buf[32];
-                        snprintf(buf, sizeof(buf), "%d", target);
-                        u = u.substr(0, last_slash + 1) + buf + u.substr(px_pos);
-                    }
-                }
-            }
-        }
+        int cap = snap_wikimedia_step(max_width_px);
+        if (cur_w > cap)
+            u = rewrite_wikimedia_thumb_width(u, cap);
+        else if (cur_w < 250)
+            u = rewrite_wikimedia_thumb_width(u, std::min(cap, 330));
     }
 
     return u;
+}
+
+std::vector<std::string> wiki_hires_image_candidates(const std::string &url)
+{
+    std::vector<std::string> out;
+    std::string u = trim_whitespace(url);
+    if (u.empty()) return out;
+
+    size_t num_start = 0, px_pos = 0;
+    int cur_w = 0;
+    if (!parse_wikimedia_thumb_width(u, num_start, px_pos, cur_w))
+        return out;
+
+    auto push_unique = [&](const std::string &cand) {
+        if (cand.empty() || cand == u) return;
+        for (size_t i = 0; i < out.size(); i++)
+            if (out[i] == cand) return;
+        out.push_back(cand);
+    };
+
+    // Try Wikimedia standard high-res steps first, then original raster file if smaller than 960px
+    if (cur_w < 1280) push_unique(rewrite_wikimedia_thumb_width(u, 1280));
+    if (cur_w < 960)  push_unique(rewrite_wikimedia_thumb_width(u, 960));
+
+    std::string orig = derive_wikimedia_original_url(u);
+    if (!orig.empty()) push_unique(orig);
+
+    if (cur_w < 500)  push_unique(rewrite_wikimedia_thumb_width(u, 500));
+    return out;
 }
 
 std::string serialize_sections_json(const std::vector<WikiSection> &sections)

@@ -62,7 +62,10 @@ std::vector<HistoryItem> storage_list_history(int limit = 100);
 void storage_clear_history();
 
 bool storage_get_cached_image(const std::string &url, std::vector<uint8_t> &out_bytes);
+bool storage_has_cached_image(const std::string &url);
 void storage_put_cached_image(const std::string &url, const std::vector<uint8_t> &bytes);
+void storage_set_saved_article_images(const std::string &lang, const std::string &title,
+                                      const std::vector<std::string> &urls);
 
 void storage_clear_unsaved_cache();
 

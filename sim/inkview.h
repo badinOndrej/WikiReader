@@ -28,6 +28,7 @@
 
 #define KBD_NORMAL     0
 #define KBD_FIRSTUPPER 1
+#define KBD_NUMERIC    4
 
 #define EVT_INIT        1
 #define EVT_EXIT        2

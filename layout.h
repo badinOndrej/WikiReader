@@ -5,6 +5,7 @@
 #include "inkview.h"
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -88,12 +89,22 @@ struct PageLinkHitbox
     std::string target_anchor;
 };
 
+struct PageToggleHitbox
+{
+    int x;
+    int y;
+    int w;
+    int h;
+    int group_id;
+};
+
 struct LayoutPage
 {
     std::vector<PageRule> rules;
     std::vector<PageTextSeg> texts;
     std::vector<PageImageSlot> images;
     std::vector<PageLinkHitbox> links;
+    std::vector<PageToggleHitbox> toggles;
 };
 
 struct PaginatedDoc
@@ -107,7 +118,8 @@ void close_reader_fonts(ReaderFonts &f);
 
 void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                       int area_x, int area_y, int area_w, int area_h,
-                      bool show_images, bool color_mode, float ui_scale, PaginatedDoc &out_doc);
+                      bool show_images, bool color_mode, float ui_scale,
+                      const std::set<int> &expanded_groups, PaginatedDoc &out_doc);
 
 void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
                         bool allow_image_network, bool color_mode);

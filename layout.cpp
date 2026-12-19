@@ -3,6 +3,7 @@
 #include "utils.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace
@@ -357,6 +358,194 @@ struct Paginator
         if (!line.empty())
             flush_line();
     }
+
+    // Wrap tokens into lines of max_w without immediately emitting (for multi-column table/infobox cells)
+    void wrap_tokens_to_lines(const std::vector<InlineToken> &tokens, int max_w,
+                              std::vector<std::vector<InlineToken> > &out_lines)
+    {
+        out_lines.clear();
+        if (max_w < 40) max_w = 40;
+        std::vector<InlineToken> line;
+        int line_w = 0;
+
+        auto push_line = [&]() {
+            while (!line.empty() && line.back().is_space)
+                line.pop_back();
+            if (!line.empty())
+                out_lines.push_back(line);
+            line.clear();
+            line_w = 0;
+        };
+
+        for (size_t i = 0; i < tokens.size(); i++)
+        {
+            const InlineToken &tok = tokens[i];
+            if (tok.is_space)
+            {
+                if (line.empty()) continue;
+                if (line_w + tok.width <= max_w)
+                {
+                    line.push_back(tok);
+                    line_w += tok.width;
+                }
+                else
+                {
+                    push_line();
+                }
+                continue;
+            }
+            if (line_w + tok.width <= max_w)
+            {
+                line.push_back(tok);
+                line_w += tok.width;
+            }
+            else if (!line.empty() && tok.width <= max_w)
+            {
+                push_line();
+                line.push_back(tok);
+                line_w = tok.width;
+            }
+            else
+            {
+                if (!line.empty()) push_line();
+                size_t pos = 0;
+                while (pos < tok.text.size())
+                {
+                    size_t chunk_end = pos;
+                    std::string piece;
+                    while (chunk_end < tok.text.size())
+                    {
+                        size_t nxt = utf8_next_char(tok.text, chunk_end);
+                        std::string cand = tok.text.substr(pos, nxt - pos);
+                        int cw = measure_text(fonts, tok.font, cand);
+                        if (cw > max_w && !piece.empty()) break;
+                        piece = cand;
+                        chunk_end = nxt;
+                        if (cw >= max_w) break;
+                    }
+                    if (piece.empty()) break;
+                    InlineToken sub = tok;
+                    sub.text = piece;
+                    sub.width = measure_text(fonts, tok.font, piece);
+                    line.push_back(sub);
+                    line_w = sub.width;
+                    pos = chunk_end;
+                    if (pos < tok.text.size()) push_line();
+                }
+            }
+        }
+        if (!line.empty()) push_line();
+    }
+
+    // Emit pre-wrapped token lines at an explicit (x, y) position without advancing cur_y
+    void emit_cell_lines(const std::vector<std::vector<InlineToken> > &lines, int cell_x, int start_y, int lh)
+    {
+        LayoutPage &pg = cur_page();
+        for (size_t li = 0; li < lines.size(); li++)
+        {
+            const std::vector<InlineToken> &lt = lines[li];
+            int ly = start_y + (int)li * lh;
+            int x = cell_x;
+            size_t i = 0;
+            while (i < lt.size())
+            {
+                const InlineToken &first = lt[i];
+                std::string merged = first.text;
+                int seg_w = first.width;
+                size_t j = i + 1;
+                while (j < lt.size())
+                {
+                    const InlineToken &nxt = lt[j];
+                    if (nxt.font == first.font &&
+                        nxt.color == first.color &&
+                        nxt.is_link == first.is_link &&
+                        nxt.link_title == first.link_title &&
+                        nxt.link_anchor == first.link_anchor)
+                    {
+                        merged += nxt.text;
+                        seg_w += nxt.width;
+                        j++;
+                    }
+                    else break;
+                }
+                int exact_w = measure_text(fonts, first.font, merged);
+                if (exact_w <= 0) exact_w = seg_w;
+
+                PageTextSeg seg;
+                seg.x = x;
+                seg.y = ly;
+                seg.w = exact_w;
+                seg.h = lh;
+                seg.font = first.font;
+                seg.color = first.color;
+                seg.underline = first.is_link;
+                seg.text = merged;
+                pg.texts.push_back(seg);
+
+                if (first.is_link)
+                {
+                    PageLinkHitbox hb;
+                    hb.x = x - 3;
+                    hb.y = ly - 4;
+                    hb.w = exact_w + 6;
+                    hb.h = lh + 8;
+                    hb.target_title = first.link_title;
+                    hb.target_anchor = first.link_anchor;
+                    pg.links.push_back(hb);
+                }
+                x += exact_w;
+                i = j;
+            }
+        }
+    }
+
+    // Emit a tappable expand / collapse bar for an infobox or table group
+    void emit_toggle_bar(int group_id, const std::string &label)
+    {
+        int bar_h = std::max(s(44), fonts.body_lh + s(12));
+        ensure_space(bar_h + s(8));
+
+        LayoutPage &pg = cur_page();
+        int bg = color_mode ? 0x00E6EFF8 : 0x00EAEAEA;
+        int border = color_mode ? 0x00336699 : 0x00555555;
+        int fg = color_mode ? 0x001D4E89 : BLACK;
+
+        PageRule fill = {area_x, cur_y, area_w, bar_h, bg};
+        pg.rules.push_back(fill);
+        PageRule top = {area_x, cur_y, area_w, 1, border};
+        PageRule bot = {area_x, cur_y + bar_h - 1, area_w, 1, border};
+        PageRule lft = {area_x, cur_y, 3, bar_h, border};
+        PageRule rgt = {area_x + area_w - 1, cur_y, 1, bar_h, border};
+        pg.rules.push_back(top);
+        pg.rules.push_back(bot);
+        pg.rules.push_back(lft);
+        pg.rules.push_back(rgt);
+
+        int tw = measure_text(fonts, FROLE_BOLD, label);
+        int tx = area_x + std::max(s(12), (area_w - tw) / 2);
+        int ty = cur_y + std::max(2, (bar_h - fonts.body_lh) / 2);
+
+        PageTextSeg seg;
+        seg.x = tx;
+        seg.y = ty;
+        seg.w = tw;
+        seg.h = fonts.body_lh;
+        seg.font = FROLE_BOLD;
+        seg.color = fg;
+        seg.underline = false;
+        seg.text = label;
+        pg.texts.push_back(seg);
+
+        PageToggleHitbox thb;
+        thb.x = area_x;
+        thb.y = cur_y - 2;
+        thb.w = area_w;
+        thb.h = bar_h + 4;
+        thb.group_id = group_id;
+        pg.toggles.push_back(thb);
+
+        cur_y += bar_h + s(12);
+    }
 };
 } // namespace
 
@@ -462,10 +651,16 @@ void close_reader_fonts(ReaderFonts &f)
 
 void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                       int area_x, int area_y, int area_w, int area_h,
-                      bool show_images, bool color_mode, float ui_scale, PaginatedDoc &out_doc)
+                      bool show_images, bool color_mode, float ui_scale,
+                      const std::set<int> &expanded_groups, PaginatedDoc &out_doc)
 {
     Paginator p(fonts, area_x, area_y, area_w, area_h, color_mode, ui_scale, out_doc);
     int link_col = color_mode ? 0x000B4DA2 : BLACK;
+
+    // Index collapsible groups by id for O(1) lookup
+    std::map<int, const CollapsibleGroup *> group_map;
+    for (size_t g = 0; g < article.groups.size(); g++)
+        group_map[article.groups[g].id] = &article.groups[g];
 
     // Article display title header on page 1
     {
@@ -496,7 +691,6 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
             int img_max_w = std::min(area_w - p.s(24), p.s(620));
             int img_box_h = std::min(p.s(340), area_h / 2);
 
-            // Estimate caption lines
             std::vector<InlineToken> cap_toks;
             int cap_h = 0;
             if (!b.caption.empty())
@@ -536,7 +730,6 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
             int hlh = fonts.line_height(hrole);
 
             p.add_space(b.level <= 1 ? p.s(22) : p.s(14));
-            // Prevent orphan heading at bottom of page
             p.ensure_space(hlh + fonts.body_lh * 2 + p.s(12));
 
             if (!b.anchor.empty())
@@ -607,42 +800,368 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
             continue;
         }
 
-        if (b.type == BLOCK_INFOBOX_TITLE)
+        // ---- Infobox group (aligned 2-column key/value table + expand/collapse) ----
+        if (b.type == BLOCK_INFOBOX_TITLE || b.type == BLOCK_INFOBOX_SUBHEADER || b.type == BLOCK_INFOBOX_ROW)
         {
-            p.add_space(p.s(6));
-            std::vector<InlineToken> toks;
-            tokenize_runs(b.runs, fonts, FROLE_BOLD, true, BLACK, link_col, toks);
-            p.layout_tokens(toks, p.s(14), p.s(14), fonts.body_lh, "", FROLE_BOLD, false, true);
-            p.add_space(p.s(4));
-            continue;
-        }
-
-        if (b.type == BLOCK_INFOBOX_ROW)
-        {
-            std::vector<TextRun> combined;
-            if (!b.label.empty())
+            int gid = b.group_id;
+            size_t end_i = i;
+            while (end_i + 1 < article.blocks.size() &&
+                   article.blocks[end_i + 1].group_id == gid &&
+                   (article.blocks[end_i + 1].type == BLOCK_INFOBOX_TITLE ||
+                    article.blocks[end_i + 1].type == BLOCK_INFOBOX_SUBHEADER ||
+                    article.blocks[end_i + 1].type == BLOCK_INFOBOX_ROW))
             {
-                TextRun kr;
-                kr.text = b.label + ": ";
-                kr.style = STYLE_BOLD;
-                combined.push_back(kr);
+                end_i++;
             }
-            for (size_t r = 0; r < b.runs.size(); r++)
-                combined.push_back(b.runs[r]);
 
-            std::vector<InlineToken> toks;
-            tokenize_runs(combined, fonts, FROLE_BODY, false, BLACK, link_col, toks);
-            p.layout_tokens(toks, p.s(14), p.s(14), fonts.body_lh - 2, "", FROLE_BODY, false, true);
-            p.add_space(p.s(3));
+            const CollapsibleGroup *grp = group_map.count(gid) ? group_map[gid] : NULL;
+            bool is_expanded = (expanded_groups.count(gid) != 0);
+            int max_rows = (grp && !is_expanded && grp->total_rows > grp->preview_rows)
+                               ? grp->preview_rows : 9999;
+
+            int accent = color_mode ? 0x00336699 : 0x00555555;
+            int hdr_bg = color_mode ? 0x00DCE6F2 : 0x00E4E4E4;
+            int sub_bg = color_mode ? 0x00EBF1F8 : 0x00EFEFEF;
+            int row_bg1 = color_mode ? 0x00F8FAFC : 0x00F9F9F9;
+            int row_bg2 = WHITE;
+            int sep_col = color_mode ? 0x00CBD6E2 : 0x00CCCCCC;
+
+            int pad_x = p.s(12);
+            int pad_y = p.s(6);
+            int row_lh = std::max(18, fonts.body_lh - 3);
+            int key_col_w = std::max(p.s(130), (area_w - 3 * pad_x) / 3);
+            int val_col_x = area_x + pad_x + key_col_w + pad_x;
+            int val_col_w = std::max(p.s(140), area_w - key_col_w - 3 * pad_x);
+
+            p.add_space(p.s(8));
+
+            int rendered_rows = 0;
+            for (size_t bi = i; bi <= end_i; bi++)
+            {
+                const DocBlock &ib = article.blocks[bi];
+                if (ib.type == BLOCK_INFOBOX_TITLE)
+                {
+                    std::vector<InlineToken> toks;
+                    tokenize_runs(ib.runs, fonts, FROLE_BOLD, true, BLACK, link_col, toks);
+                    std::vector<std::vector<InlineToken> > lines;
+                    p.wrap_tokens_to_lines(toks, area_w - 2 * pad_x, lines);
+                    if (lines.empty()) continue;
+                    int rh = (int)lines.size() * row_lh + 2 * pad_y;
+                    p.ensure_space(rh + row_lh);
+
+                    LayoutPage &pg = p.cur_page();
+                    pg.rules.push_back({area_x, p.cur_y, area_w, rh, hdr_bg});
+                    pg.rules.push_back({area_x, p.cur_y, area_w, 2, accent});
+                    pg.rules.push_back({area_x, p.cur_y, 3, rh, accent});
+                    pg.rules.push_back({area_x + area_w - 1, p.cur_y, 1, rh, sep_col});
+                    pg.rules.push_back({area_x, p.cur_y + rh - 1, area_w, 1, sep_col});
+                    p.emit_cell_lines(lines, area_x + pad_x, p.cur_y + pad_y, row_lh);
+                    p.cur_y += rh;
+                }
+                else if (ib.type == BLOCK_INFOBOX_SUBHEADER)
+                {
+                    if (ib.row_in_group >= max_rows) continue;
+                    std::vector<InlineToken> toks;
+                    tokenize_runs(ib.runs, fonts, FROLE_BOLD, true, color_mode ? 0x001D4E89 : BLACK, link_col, toks);
+                    std::vector<std::vector<InlineToken> > lines;
+                    p.wrap_tokens_to_lines(toks, area_w - 2 * pad_x, lines);
+                    if (lines.empty()) continue;
+                    int rh = (int)lines.size() * row_lh + 2 * pad_y;
+                    p.ensure_space(rh);
+
+                    LayoutPage &pg = p.cur_page();
+                    pg.rules.push_back({area_x, p.cur_y, area_w, rh, sub_bg});
+                    pg.rules.push_back({area_x, p.cur_y, 3, rh, accent});
+                    pg.rules.push_back({area_x + area_w - 1, p.cur_y, 1, rh, sep_col});
+                    pg.rules.push_back({area_x, p.cur_y + rh - 1, area_w, 1, sep_col});
+                    p.emit_cell_lines(lines, area_x + pad_x, p.cur_y + pad_y, row_lh);
+                    p.cur_y += rh;
+                    rendered_rows++;
+                }
+                else if (ib.type == BLOCK_INFOBOX_ROW)
+                {
+                    if (ib.row_in_group >= max_rows) continue;
+                    TextRun kr;
+                    kr.text = ib.label;
+                    kr.style = STYLE_BOLD;
+                    std::vector<TextRun> kruns(1, kr);
+                    std::vector<InlineToken> ktoks, vtoks;
+                    tokenize_runs(kruns, fonts, FROLE_BOLD, true, BLACK, link_col, ktoks);
+                    tokenize_runs(ib.runs, fonts, FROLE_BODY, false, BLACK, link_col, vtoks);
+
+                    std::vector<std::vector<InlineToken> > klines, vlines;
+                    p.wrap_tokens_to_lines(ktoks, key_col_w, klines);
+                    p.wrap_tokens_to_lines(vtoks, val_col_w, vlines);
+                    int nlines = std::max(1, (int)std::max(klines.size(), vlines.size()));
+                    int rh = nlines * row_lh + 2 * pad_y;
+                    p.ensure_space(rh);
+
+                    LayoutPage &pg = p.cur_page();
+                    int bg = (rendered_rows % 2 == 0) ? row_bg1 : row_bg2;
+                    pg.rules.push_back({area_x, p.cur_y, area_w, rh, bg});
+                    pg.rules.push_back({area_x, p.cur_y, 3, rh, accent});
+                    pg.rules.push_back({val_col_x - pad_x / 2, p.cur_y, 1, rh, sep_col});
+                    pg.rules.push_back({area_x + area_w - 1, p.cur_y, 1, rh, sep_col});
+                    pg.rules.push_back({area_x, p.cur_y + rh - 1, area_w, 1, sep_col});
+
+                    p.emit_cell_lines(klines, area_x + pad_x, p.cur_y + pad_y, row_lh);
+                    p.emit_cell_lines(vlines, val_col_x, p.cur_y + pad_y, row_lh);
+                    p.cur_y += rh;
+                    rendered_rows++;
+                }
+            }
+
+            if (grp && grp->total_rows > grp->preview_rows)
+            {
+                char lbl[80];
+                if (!is_expanded)
+                    snprintf(lbl, sizeof(lbl), "+ Show all %d infobox rows (%d hidden)",
+                             grp->total_rows, grp->total_rows - grp->preview_rows);
+                else
+                    snprintf(lbl, sizeof(lbl), "- Collapse infobox");
+                p.emit_toggle_bar(gid, lbl);
+            }
+            else
+            {
+                p.add_space(p.s(12));
+            }
+
+            i = end_i;
             continue;
         }
 
-        if (b.type == BLOCK_TABLE_ROW)
+        // ---- Data Table group (real multi-column layout + card fallback + expand/collapse) ----
+        if (b.type == BLOCK_TABLE_TITLE || b.type == BLOCK_TABLE_ROW)
         {
-            std::vector<InlineToken> toks;
-            tokenize_runs(b.runs, fonts, FROLE_BODY, false, 0x00222222, link_col, toks);
-            p.layout_tokens(toks, p.s(10), p.s(10), fonts.body_lh - 2, "", FROLE_BODY, false, true);
-            p.add_space(p.s(3));
+            int gid = b.group_id;
+            size_t end_i = i;
+            while (end_i + 1 < article.blocks.size() &&
+                   article.blocks[end_i + 1].group_id == gid &&
+                   (article.blocks[end_i + 1].type == BLOCK_TABLE_TITLE ||
+                    article.blocks[end_i + 1].type == BLOCK_TABLE_ROW))
+            {
+                end_i++;
+            }
+
+            const CollapsibleGroup *grp = group_map.count(gid) ? group_map[gid] : NULL;
+            bool is_expanded = (expanded_groups.count(gid) != 0);
+            int max_rows = (grp && !is_expanded && grp->total_rows > grp->preview_rows)
+                               ? grp->preview_rows : 9999;
+
+            // Collect table rows in this group to compute column count & smart widths
+            int max_cols = 0;
+            std::vector<const DocBlock *> visible_rows;
+            const DocBlock *title_blk = NULL;
+            for (size_t bi = i; bi <= end_i; bi++)
+            {
+                const DocBlock &tb = article.blocks[bi];
+                if (tb.type == BLOCK_TABLE_TITLE)
+                    title_blk = &tb;
+                else if (tb.type == BLOCK_TABLE_ROW && tb.row_in_group < max_rows)
+                {
+                    visible_rows.push_back(&tb);
+                    if ((int)tb.cells.size() > max_cols)
+                        max_cols = (int)tb.cells.size();
+                }
+            }
+
+            int accent = color_mode ? 0x00336699 : 0x00555555;
+            int hdr_bg = color_mode ? 0x00DDE6F0 : 0x00E4E4E4;
+            int zebra_bg = color_mode ? 0x00F6F9FC : 0x00F6F6F6;
+            int border_col = color_mode ? 0x00B8C7D6 : 0x00BBBBBB;
+            int pad_x = p.s(8);
+            int pad_y = p.s(5);
+            int row_lh = std::max(18, fonts.body_lh - 4);
+
+            p.add_space(p.s(8));
+
+            if (title_blk && !title_blk->runs.empty())
+            {
+                std::vector<InlineToken> toks;
+                tokenize_runs(title_blk->runs, fonts, FROLE_BOLD, true, BLACK, link_col, toks);
+                p.layout_tokens(toks, 0, 0, fonts.body_lh, "", FROLE_BOLD, false, false);
+                p.cur_y += p.s(4);
+            }
+
+            if (max_cols >= 2 && max_cols <= 5)
+            {
+                // Compute proportional column widths from average/p80 content width
+                std::vector<int> col_pref((size_t)max_cols, p.s(60));
+                for (size_t ri = 0; ri < visible_rows.size() && ri < 24; ri++)
+                {
+                    const DocBlock *rb = visible_rows[ri];
+                    for (size_t ci = 0; ci < rb->cells.size(); ci++)
+                    {
+                        std::string plain;
+                        for (size_t r = 0; r < rb->cells[ci].runs.size(); r++)
+                            plain += rb->cells[ci].runs[r].text;
+                        int mw = measure_text(fonts, FROLE_BODY, plain) + 2 * pad_x;
+                        if (mw > area_w / 2) mw = area_w / 2;
+                        if (mw > col_pref[ci]) col_pref[ci] = mw;
+                    }
+                }
+
+                int sum_pref = 0;
+                for (int ci = 0; ci < max_cols; ci++) sum_pref += col_pref[(size_t)ci];
+                if (sum_pref <= 0) sum_pref = 1;
+
+                int min_col_w = std::max(p.s(64), area_w / (max_cols * 2));
+                std::vector<int> col_w((size_t)max_cols, min_col_w);
+                int assigned = 0;
+                for (int ci = 0; ci < max_cols; ci++)
+                {
+                    int w = (int)((long long)area_w * col_pref[(size_t)ci] / sum_pref);
+                    if (w < min_col_w) w = min_col_w;
+                    col_w[(size_t)ci] = w;
+                    assigned += w;
+                }
+                // Normalize widths to fit area_w exactly
+                if (assigned != area_w)
+                {
+                    double factor = (double)area_w / (double)assigned;
+                    int total_now = 0;
+                    for (int ci = 0; ci < max_cols - 1; ci++)
+                    {
+                        col_w[(size_t)ci] = std::max(p.s(48), (int)(col_w[(size_t)ci] * factor));
+                        total_now += col_w[(size_t)ci];
+                    }
+                    col_w[(size_t)(max_cols - 1)] = std::max(p.s(48), area_w - total_now);
+                }
+
+                for (size_t ri = 0; ri < visible_rows.size(); ri++)
+                {
+                    const DocBlock *rb = visible_rows[ri];
+                    bool all_hdr = !rb->cells.empty();
+                    for (size_t ci = 0; ci < rb->cells.size(); ci++)
+                        if (!rb->cells[ci].is_header) { all_hdr = false; break; }
+
+                    int ncols = (int)rb->cells.size();
+                    std::vector<std::vector<std::vector<InlineToken> > > wrapped((size_t)ncols);
+                    int max_lines = 1;
+
+                    for (int ci = 0; ci < ncols; ci++)
+                    {
+                        int cw = (ci < max_cols) ? col_w[(size_t)ci] : col_w.back();
+                        // If this row has fewer cells than max_cols (colspan), let the last cell span the remaining width
+                        if (ci == ncols - 1 && ncols < max_cols)
+                        {
+                            for (int k = ci + 1; k < max_cols; k++)
+                                cw += col_w[(size_t)k];
+                        }
+                        std::vector<InlineToken> ctoks;
+                        tokenize_runs(rb->cells[(size_t)ci].runs, fonts, FROLE_BODY, false, BLACK, link_col, ctoks);
+                        p.wrap_tokens_to_lines(ctoks, std::max(p.s(32), cw - 2 * pad_x), wrapped[(size_t)ci]);
+                        if ((int)wrapped[(size_t)ci].size() > max_lines)
+                            max_lines = (int)wrapped[(size_t)ci].size();
+                    }
+
+                    int rh = max_lines * row_lh + 2 * pad_y;
+                    p.ensure_space(rh);
+
+                    LayoutPage &pg = p.cur_page();
+                    int bg = all_hdr ? hdr_bg : ((ri % 2 == 1) ? zebra_bg : WHITE);
+                    pg.rules.push_back({area_x, p.cur_y, area_w, rh, bg});
+                    if (ri == 0)
+                        pg.rules.push_back({area_x, p.cur_y, area_w, all_hdr ? 2 : 1, accent});
+                    pg.rules.push_back({area_x, p.cur_y, 1, rh, border_col});
+                    pg.rules.push_back({area_x + area_w - 1, p.cur_y, 1, rh, border_col});
+                    pg.rules.push_back({area_x, p.cur_y + rh - 1, area_w, all_hdr ? 2 : 1,
+                                        all_hdr ? accent : border_col});
+
+                    int cx = area_x;
+                    for (int ci = 0; ci < ncols; ci++)
+                    {
+                        if (ci > 0)
+                            pg.rules.push_back({cx, p.cur_y, 1, rh, border_col});
+                        p.emit_cell_lines(wrapped[(size_t)ci], cx + pad_x, p.cur_y + pad_y, row_lh);
+                        int cw = (ci < max_cols) ? col_w[(size_t)ci] : col_w.back();
+                        if (ci == ncols - 1 && ncols < max_cols)
+                        {
+                            for (int k = ci + 1; k < max_cols; k++)
+                                cw += col_w[(size_t)k];
+                        }
+                        cx += cw;
+                    }
+                    p.cur_y += rh;
+                }
+            }
+            else
+            {
+                // Single-column or ultra-wide (>=6 columns): structured card rows pairing column headers with values
+                std::vector<std::string> col_headers;
+                if (!visible_rows.empty())
+                {
+                    const DocBlock *first_row = visible_rows[0];
+                    bool first_is_hdr = !first_row->cells.empty();
+                    for (size_t ci = 0; ci < first_row->cells.size(); ci++)
+                        if (!first_row->cells[ci].is_header) { first_is_hdr = false; break; }
+                    if (first_is_hdr && first_row->cells.size() >= 6)
+                    {
+                        for (size_t ci = 0; ci < first_row->cells.size(); ci++)
+                        {
+                            std::string h;
+                            for (size_t r = 0; r < first_row->cells[ci].runs.size(); r++)
+                                h += first_row->cells[ci].runs[r].text;
+                            col_headers.push_back(trim_whitespace(h));
+                        }
+                    }
+                }
+
+                size_t start_r = col_headers.empty() ? 0 : 1;
+                for (size_t ri = start_r; ri < visible_rows.size(); ri++)
+                {
+                    const DocBlock *rb = visible_rows[ri];
+                    std::vector<TextRun> card_runs;
+                    if (!col_headers.empty() && rb->cells.size() > 1)
+                    {
+                        for (size_t ci = 0; ci < rb->cells.size(); ci++)
+                        {
+                            if (rb->cells[ci].runs.empty()) continue;
+                            if (!card_runs.empty())
+                            {
+                                TextRun sep;
+                                sep.text = "  |  ";
+                                card_runs.push_back(sep);
+                            }
+                            if (ci < col_headers.size() && !col_headers[ci].empty())
+                            {
+                                TextRun hr;
+                                hr.text = col_headers[ci] + ": ";
+                                hr.style = STYLE_BOLD;
+                                card_runs.push_back(hr);
+                            }
+                            for (size_t r = 0; r < rb->cells[ci].runs.size(); r++)
+                                card_runs.push_back(rb->cells[ci].runs[r]);
+                        }
+                    }
+                    else
+                    {
+                        card_runs = rb->runs;
+                    }
+
+                    std::vector<InlineToken> toks;
+                    tokenize_runs(card_runs, fonts, FROLE_BODY, false, 0x00222222, link_col, toks);
+                    p.layout_tokens(toks, p.s(10), p.s(10), row_lh, "", FROLE_BODY, false, true);
+                    p.add_space(p.s(3));
+                }
+            }
+
+            if (grp && grp->total_rows > grp->preview_rows)
+            {
+                char lbl[80];
+                if (!is_expanded)
+                    snprintf(lbl, sizeof(lbl), "+ Show all %d table rows (%d hidden)",
+                             grp->total_rows, grp->total_rows - grp->preview_rows);
+                else
+                    snprintf(lbl, sizeof(lbl), "- Collapse table");
+                p.emit_toggle_bar(gid, lbl);
+            }
+            else
+            {
+                p.add_space(p.s(12));
+            }
+
+            i = end_i;
             continue;
         }
     }

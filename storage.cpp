@@ -72,10 +72,14 @@ void prune_caches()
         "  SELECT rowid FROM articles WHERE saved = 0 ORDER BY updated_at DESC LIMIT 40"
         ");"
     );
-    // Keep up to 150 most recent cached images
+    // Keep all images pinned by saved articles + up to 150 most recent unpinned cached images
     exec_sql(
-        "DELETE FROM image_cache WHERE rowid NOT IN ("
-        "  SELECT rowid FROM image_cache ORDER BY updated_at DESC LIMIT 150"
+        "DELETE FROM image_cache "
+        "WHERE url NOT IN (SELECT DISTINCT url FROM saved_article_images) "
+        "AND rowid NOT IN ("
+        "  SELECT rowid FROM image_cache "
+        "  WHERE url NOT IN (SELECT DISTINCT url FROM saved_article_images) "
+        "  ORDER BY updated_at DESC LIMIT 150"
         ");"
     );
 }
@@ -129,6 +133,15 @@ bool storage_init(const std::string &data_dir, const std::string &db_path)
         "  url TEXT PRIMARY KEY,"
         "  data BLOB NOT NULL,"
         "  updated_at INTEGER NOT NULL DEFAULT 0"
+        ");"
+    );
+
+    exec_sql(
+        "CREATE TABLE IF NOT EXISTS saved_article_images ("
+        "  lang TEXT NOT NULL,"
+        "  title TEXT NOT NULL,"
+        "  url TEXT NOT NULL,"
+        "  PRIMARY KEY(lang, title, url)"
         ");"
     );
 
@@ -286,6 +299,19 @@ void storage_set_article_saved(const std::string &lang, const std::string &title
         sqlite3_bind_text(st, 4, nt.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_step(st);
         sqlite3_finalize(st);
+    }
+
+    if (!saved)
+    {
+        const char *del = "DELETE FROM saved_article_images WHERE lang = ? AND title = ?;";
+        sqlite3_stmt *dst = NULL;
+        if (sqlite3_prepare_v2(g_db, del, -1, &dst, NULL) == SQLITE_OK)
+        {
+            sqlite3_bind_text(dst, 1, lc.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(dst, 2, nt.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_step(dst);
+            sqlite3_finalize(dst);
+        }
     }
 }
 
@@ -451,6 +477,22 @@ bool storage_get_cached_image(const std::string &url, std::vector<uint8_t> &out_
     return found;
 }
 
+bool storage_has_cached_image(const std::string &url)
+{
+    if (!g_db || url.empty()) return false;
+    const char *sql = "SELECT 1 FROM image_cache WHERE url = ? LIMIT 1;";
+    sqlite3_stmt *st = NULL;
+    bool found = false;
+    if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) == SQLITE_OK)
+    {
+        sqlite3_bind_text(st, 1, url.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(st) == SQLITE_ROW)
+            found = true;
+        sqlite3_finalize(st);
+    }
+    return found;
+}
+
 void storage_put_cached_image(const std::string &url, const std::vector<uint8_t> &bytes)
 {
     if (!g_db || url.empty() || bytes.empty()) return;
@@ -466,8 +508,48 @@ void storage_put_cached_image(const std::string &url, const std::vector<uint8_t>
     }
 }
 
+void storage_set_saved_article_images(const std::string &lang, const std::string &title,
+                                      const std::vector<std::string> &urls)
+{
+    if (!g_db || title.empty()) return;
+    std::string lc = sanitize_lang_code(lang);
+    std::string nt = normalize_wiki_title(title);
+
+    exec_sql("BEGIN TRANSACTION;");
+    {
+        const char *del = "DELETE FROM saved_article_images WHERE lang = ? AND title = ?;";
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(g_db, del, -1, &st, NULL) == SQLITE_OK)
+        {
+            sqlite3_bind_text(st, 1, lc.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, nt.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_step(st);
+            sqlite3_finalize(st);
+        }
+    }
+
+    if (!urls.empty())
+    {
+        const char *ins = "INSERT OR IGNORE INTO saved_article_images(lang, title, url) VALUES(?, ?, ?);";
+        for (size_t i = 0; i < urls.size(); i++)
+        {
+            if (urls[i].empty()) continue;
+            sqlite3_stmt *row_st = NULL;
+            if (sqlite3_prepare_v2(g_db, ins, -1, &row_st, NULL) == SQLITE_OK)
+            {
+                sqlite3_bind_text(row_st, 1, lc.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(row_st, 2, nt.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(row_st, 3, urls[i].c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_step(row_st);
+                sqlite3_finalize(row_st);
+            }
+        }
+    }
+    exec_sql("COMMIT;");
+}
+
 void storage_clear_unsaved_cache()
 {
     exec_sql("DELETE FROM articles WHERE saved = 0;");
-    exec_sql("DELETE FROM image_cache;");
+    exec_sql("DELETE FROM image_cache WHERE url NOT IN (SELECT DISTINCT url FROM saved_article_images);");
 }

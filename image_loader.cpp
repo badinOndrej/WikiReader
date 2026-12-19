@@ -182,7 +182,9 @@ std::map<std::string, ibitmap *> g_memcache;
 std::set<std::string> g_failed_urls;
 } // namespace
 
-ibitmap *decode_and_scale_image(const std::vector<uint8_t> &bytes, int max_w, int max_h, bool color_mode)
+ibitmap *decode_and_scale_image(const std::vector<uint8_t> &bytes, int max_w, int max_h,
+                                bool color_mode, double max_upscale,
+                                int *out_src_w, int *out_src_h)
 {
     if (bytes.empty() || max_w < 8 || max_h < 8)
         return NULL;
@@ -195,15 +197,82 @@ ibitmap *decode_and_scale_image(const std::vector<uint8_t> &bytes, int max_w, in
     if (!ok || sw <= 0 || sh <= 0)
         return NULL;
 
-    double scale = 1.0;
-    if (sw > max_w) scale = std::min(scale, (double)max_w / (double)sw);
-    if (sh > max_h) scale = std::min(scale, (double)max_h / (double)sh);
+    if (out_src_w) *out_src_w = sw;
+    if (out_src_h) *out_src_h = sh;
+
+    if (max_upscale < 1.0) max_upscale = 1.0;
+    double fit_scale = std::min((double)max_w / (double)sw, (double)max_h / (double)sh);
+    double scale = std::min(fit_scale, max_upscale);
+    if (scale <= 0.0) scale = 1.0;
 
     int dw = std::max(1, (int)std::lround(sw * scale));
     int dh = std::max(1, (int)std::lround(sh * scale));
 
+    // Safety memory cap on e-readers (max ~3200px per dimension)
+    if (dw > 3200 || dh > 3200)
+    {
+        double clamp = std::min(3200.0 / (double)dw, 3200.0 / (double)dh);
+        dw = std::max(1, (int)std::lround(dw * clamp));
+        dh = std::max(1, (int)std::lround(dh * clamp));
+        scale *= clamp;
+    }
+
     ibitmap *bmp = NewBitmap24(dw, dh);
     if (!bmp) return NULL;
+
+    if (scale > 1.001)
+    {
+        // Smooth bilinear upsampling
+        double x_ratio = (dw > 1) ? ((double)(sw - 1) / (double)(dw - 1)) : 0.0;
+        double y_ratio = (dh > 1) ? ((double)(sh - 1) / (double)(dh - 1)) : 0.0;
+
+        for (int dy = 0; dy < dh; dy++)
+        {
+            double gy = dy * y_ratio;
+            int y0 = (int)gy;
+            int y1 = std::min(sh - 1, y0 + 1);
+            double fy = gy - y0;
+
+            const uint8_t *row0 = &rgb[(size_t)y0 * (size_t)sw * 3];
+            const uint8_t *row1 = &rgb[(size_t)y1 * (size_t)sw * 3];
+            unsigned char *dst = bmp->data + (size_t)dy * (size_t)bmp->scanline;
+
+            for (int dx = 0; dx < dw; dx++)
+            {
+                double gx = dx * x_ratio;
+                int x0 = (int)gx;
+                int x1 = std::min(sw - 1, x0 + 1);
+                double fx = gx - x0;
+
+                double w00 = (1.0 - fx) * (1.0 - fy);
+                double w10 = fx * (1.0 - fy);
+                double w01 = (1.0 - fx) * fy;
+                double w11 = fx * fy;
+
+                unsigned char r = (unsigned char)(row0[x0 * 3 + 0] * w00 + row0[x1 * 3 + 0] * w10 +
+                                                  row1[x0 * 3 + 0] * w01 + row1[x1 * 3 + 0] * w11 + 0.5);
+                unsigned char g = (unsigned char)(row0[x0 * 3 + 1] * w00 + row0[x1 * 3 + 1] * w10 +
+                                                  row1[x0 * 3 + 1] * w01 + row1[x1 * 3 + 1] * w11 + 0.5);
+                unsigned char b = (unsigned char)(row0[x0 * 3 + 2] * w00 + row0[x1 * 3 + 2] * w10 +
+                                                  row1[x0 * 3 + 2] * w01 + row1[x1 * 3 + 2] * w11 + 0.5);
+
+                if (color_mode)
+                {
+                    dst[dx * 3 + 0] = r;
+                    dst[dx * 3 + 1] = g;
+                    dst[dx * 3 + 2] = b;
+                }
+                else
+                {
+                    unsigned char gray = (unsigned char)((77u * r + 151u * g + 28u * b) >> 8);
+                    dst[dx * 3 + 0] = gray;
+                    dst[dx * 3 + 1] = gray;
+                    dst[dx * 3 + 2] = gray;
+                }
+            }
+        }
+        return bmp;
+    }
 
     double x_ratio = (double)sw / (double)dw;
     double y_ratio = (double)sh / (double)dh;

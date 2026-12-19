@@ -7,6 +7,7 @@
 #include "storage.h"
 #include "wiki_api.h"
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -58,7 +59,9 @@ enum AppState
     STATE_ARTICLE,
     STATE_TOC,
     STATE_LANGS,
-    STATE_SETTINGS
+    STATE_SETTINGS,
+    STATE_GOTO_PAGE,
+    STATE_IMAGE_VIEW
 };
 
 enum HomeTab
@@ -108,6 +111,7 @@ struct AppContext
     bool article_saved;
     bool article_from_cache_only;
     int partial_flip_count;
+    std::set<int> expanded_groups;
 
     // Navigation history (Back / Forward)
     std::vector<NavEntry> back_stack;
@@ -116,8 +120,20 @@ struct AppContext
     // Overlay pagination
     int toc_page;
     int langs_page;
+    int goto_target_page;
     bool langs_for_article;
     std::vector<WikiLangLink> sorted_langlinks;
+
+    // Image viewer state
+    std::string viewer_img_url;
+    std::string viewer_img_caption;
+    std::vector<uint8_t> viewer_img_bytes;
+    ibitmap *viewer_bmp;
+    int viewer_src_w;
+    int viewer_src_h;
+    bool viewer_zoomed;
+    double viewer_pan_x; // 0.0 .. 1.0
+    double viewer_pan_y; // 0.0 .. 1.0
 
     // Keyboard buffer
     char kbd_buf[256];
@@ -132,12 +148,17 @@ void shutdown_app();
 int main_handler(int event_type, int param_one, int param_two);
 
 void reload_reader_fonts_and_repaginate();
+void toggle_collapsible_group(int group_id);
 void handle_orientation_change(int new_orientation);
 void open_article(const std::string &lang, const std::string &title,
                   bool push_back_stack, bool force_refresh = false,
                   const std::string &target_anchor = "", int preferred_page = -1);
 void perform_search(const std::string &query);
 void open_random_article();
+void toggle_save_current_article();
+void open_image_viewer(const std::string &url, const std::string &caption);
+void rebuild_image_viewer_bitmap();
+void close_image_viewer();
 void refresh_home_lists();
 
 #endif // WIKI_READER_APP_H

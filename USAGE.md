@@ -13,9 +13,11 @@
 ## Article Reader
 - **Turn pages:** Tap the left/right edges, swipe horizontally, use the bottom `<` / `>` buttons, or press the physical `Prev` / `Next` hardware buttons.
 - **Follow links:** Tap any dotted-underlined wikilink to open the linked article.
+- **Zoom images:** Tap any inline image to open the full-screen **Image Viewer** (loads higher resolution when online, displays the full caption, and supports **Zoom 2x** with tap-to-pan).
 - **Top bar:** `<` Back, `>` Forward, **Save / Saved** (keep offline), and **Home**.
 - **Bottom bar:**
   - **TOC:** Jump directly to any section heading in the article.
   - **Aa:** Adjust reading font size, Serif/Sans-Serif, inline images, or force-reload the article from Wikipedia.
   - **Lang:** Switch the current article to another available language (English and Czech are pinned to the top when available).
   - **Search:** Start a new Wikipedia search from inside any article.
+  - **Page `X / Y`:** Tap the page counter to open **Go to Page** (touchable progress bar with live section preview, quick jumps, and numeric page input).

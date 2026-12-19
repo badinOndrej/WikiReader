@@ -52,7 +52,8 @@ bool wiki_fetch_article(const std::string &lang, const std::string &title,
 bool wiki_fetch_binary(const std::string &url, std::vector<uint8_t> &out_bytes,
                        std::string *err_out);
 
-std::string wiki_normalize_image_url(const std::string &raw_url, int max_width_px = 540);
+std::string wiki_normalize_image_url(const std::string &raw_url, int max_width_px = 500);
+std::vector<std::string> wiki_hires_image_candidates(const std::string &url);
 
 std::string serialize_sections_json(const std::vector<WikiSection> &sections);
 void deserialize_sections_json(const std::string &json_str, std::vector<WikiSection> &out);
