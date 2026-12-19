@@ -13,14 +13,44 @@
 #define APP_DATA_DIR FLASHDIR "/WikiReader"
 #define DB_PATH      APP_DATA_DIR "/wikireader.sqlite3"
 
-constexpr int UI_HEADER_H     = 80;
-constexpr int UI_SEARCH_H     = 80;
-constexpr int UI_TABS_H       = 66;
-constexpr int UI_FOOTER_H     = 78;
-constexpr int READER_TOP_H    = UI_HEADER_H;
-constexpr int READER_BOT_H    = UI_FOOTER_H;
-constexpr int READER_MARGIN_X = 36;
-constexpr int READER_MARGIN_Y = 18;
+struct UiMetrics
+{
+    float scale;
+    int dpi;
+
+    int status_h;
+    int header_h;
+    int search_h;
+    int tabs_h;
+    int footer_h;
+    int reader_top_h;
+    int reader_bot_h;
+    int reader_margin_x;
+    int reader_margin_y;
+    int hdr_btn_h;
+
+    UiMetrics()
+        : scale(1.0f), dpi(300),
+          status_h(34), header_h(80), search_h(80), tabs_h(66), footer_h(78),
+          reader_top_h(80), reader_bot_h(78),
+          reader_margin_x(36), reader_margin_y(18), hdr_btn_h(52)
+    {}
+
+    int sc(int px) const
+    {
+        if (px == 0) return 0;
+        int v = (int)(px * scale + (px > 0 ? 0.5f : -0.5f));
+        if (px > 0 && v < 1) v = 1;
+        if (px < 0 && v > -1) v = -1;
+        return v;
+    }
+
+    int header_top() const { return status_h; }
+    int header_bottom() const { return status_h + header_h; }
+    int reader_top_bottom() const { return status_h + reader_top_h; }
+
+    void update(int screen_w, int screen_h, int device_dpi, bool show_status_bar);
+};
 
 enum AppState
 {
@@ -49,6 +79,7 @@ struct AppContext
 {
     int width;
     int height;
+    UiMetrics ui;
 
     ifont *font_title;
     ifont *font_bold;
@@ -101,6 +132,7 @@ void shutdown_app();
 int main_handler(int event_type, int param_one, int param_two);
 
 void reload_reader_fonts_and_repaginate();
+void handle_orientation_change(int new_orientation);
 void open_article(const std::string &lang, const std::string &title,
                   bool push_back_stack, bool force_refresh = false,
                   const std::string &target_anchor = "", int preferred_page = -1);

@@ -171,6 +171,7 @@ void storage_load_settings(AppSettings &out)
     {
         out.color_mode = (cm != "0");
     }
+    out.show_status_bar = (get_setting("show_status_bar", "1") != "0");
 }
 
 void storage_save_settings(const AppSettings &s)
@@ -183,6 +184,7 @@ void storage_save_settings(const AppSettings &s)
     set_setting("use_serif", s.use_serif ? "1" : "0");
     set_setting("show_images", s.show_images ? "1" : "0");
     set_setting("color_mode", s.color_mode ? "1" : "0");
+    set_setting("show_status_bar", s.show_status_bar ? "1" : "0");
 }
 
 bool storage_get_article(const std::string &lang, const std::string &title,

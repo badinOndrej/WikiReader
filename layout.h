@@ -102,12 +102,12 @@ struct PaginatedDoc
     std::map<std::string, int> anchor_to_page;
 };
 
-void open_reader_fonts(ReaderFonts &f, int size_idx, bool use_serif);
+void open_reader_fonts(ReaderFonts &f, int size_idx, bool use_serif, float ui_scale = 1.0f);
 void close_reader_fonts(ReaderFonts &f);
 
 void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                       int area_x, int area_y, int area_w, int area_h,
-                      bool show_images, bool color_mode, PaginatedDoc &out_doc);
+                      bool show_images, bool color_mode, float ui_scale, PaginatedDoc &out_doc);
 
 void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
                         bool allow_image_network, bool color_mode);

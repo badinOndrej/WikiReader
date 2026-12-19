@@ -1,9 +1,9 @@
 # WikiReader TODO
 
 ## 1. PocketBook Hardware & System Polish
-- [ ] **Screen rotation (`EVT_ORIENTATION`)**: Handle portrait/landscape orientation changes and reflow/repaginate the active article cleanly.
-- [ ] **DPI / resolution scaling**: Scale header, footer, button, margin, and UI font sizes relative to screen size / `GetDeviceDPI()` so the UI fits 6", 7", 8", and 10" PocketBook models cleanly.
-- [ ] **Status bar / clock / battery / Wi-Fi**: Re-enable PocketBook's status panel (`PANEL_ENABLED` + `PanelHeight()` offset) or draw a compact clock, battery, and Wi-Fi indicator.
+- [x] **Screen rotation (`EVT_ORIENTATION`)**: Handle portrait/landscape orientation changes and reflow/repaginate the active article cleanly.
+- [x] **DPI / resolution scaling**: Scale header, footer, button, margin, and UI font sizes relative to screen size / `GetDeviceDPI()` so the UI fits 6", 7", 8", and 10" PocketBook models cleanly.
+- [x] **Status bar / clock / battery / Wi-Fi**: Re-enable PocketBook's status panel (`PANEL_ENABLED` + `PanelHeight()` offset) or draw a compact clock, battery, and Wi-Fi indicator.
 - [ ] **True offline saving (image prefetching)**: When tapping **Save**, offer or automatically prefetch and cache all images in the article into SQLite so saved articles are 100% self-contained offline.
 - [ ] **Go to page**: Tapping the `X / Y` page indicator in the bottom bar opens a quick page-jump input / slider for long articles.
 - [ ] **App launcher icons**: Add PocketBook `.bmp` launcher icons (`icons/`) matching `MyNotes`.

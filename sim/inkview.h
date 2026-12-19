@@ -36,6 +36,12 @@
 #define EVT_POINTERMOVE 5
 #define EVT_POINTERUP   6
 #define EVT_POINTERLONG 7
+#define EVT_ORIENTATION 32
+
+#define ROTATE0   0
+#define ROTATE90  1
+#define ROTATE270 2
+#define ROTATE180 3
 
 #define IV_KEY_PREV  10
 #define IV_KEY_PREV2 11
@@ -69,8 +75,11 @@ typedef struct iv_netinfo_s {
     char name[64];
 } iv_netinfo;
 
+typedef struct control_panel_s control_panel;
+
 typedef int (*iv_handler)(int type, int par1, int par2);
 typedef void (*iv_keyboardhandler)(char *text);
+typedef void (*iv_timerproc)(void);
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,6 +88,9 @@ extern "C" {
 void InkViewMain(iv_handler h);
 int ScreenWidth(void);
 int ScreenHeight(void);
+int get_screen_dpi(void);
+void SetOrientation(int n);
+int GetOrientation(void);
 void SetPanelType(int type);
 void ClearScreen(void);
 void FullUpdate(void);
@@ -109,6 +121,14 @@ void OpenKeyboard(const char *title, char *buffer, int maxlen, int flags, iv_key
 iv_netinfo *NetInfo(void);
 int NetConnect2(const char *name, bool showHourglass);
 const char *NetError(int e);
+void OpenNetworkInfo(void);
+void OpenControlPanel(control_panel *ctx);
+
+int GetBatteryPower(void);
+int IsCharging(void);
+
+void SetWeakTimer(const char *name, iv_timerproc proc, int ms);
+void ClearTimer(iv_timerproc proc);
 
 int iv_mkdir(const char *path, int mode);
 

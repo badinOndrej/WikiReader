@@ -107,15 +107,22 @@ struct Paginator
     int area_w;
     int area_h;
     bool color_mode;
+    float ui_scale;
     PaginatedDoc &doc;
     int cur_y;
 
-    Paginator(const ReaderFonts &f, int ax, int ay, int aw, int ah, bool cm, PaginatedDoc &d)
-        : fonts(f), area_x(ax), area_y(ay), area_w(aw), area_h(ah), color_mode(cm), doc(d), cur_y(ay)
+    Paginator(const ReaderFonts &f, int ax, int ay, int aw, int ah, bool cm, float sc, PaginatedDoc &d)
+        : fonts(f), area_x(ax), area_y(ay), area_w(aw), area_h(ah), color_mode(cm), ui_scale(sc), doc(d), cur_y(ay)
     {
         doc.pages.clear();
         doc.anchor_to_page.clear();
         doc.pages.push_back(LayoutPage());
+    }
+
+    int s(int px) const
+    {
+        int v = (int)(px * ui_scale + 0.5f);
+        return v > 0 ? v : 1;
     }
 
     LayoutPage &cur_page()
@@ -391,13 +398,27 @@ int ReaderFonts::line_height(FontRole r) const
     }
 }
 
-void open_reader_fonts(ReaderFonts &f, int size_idx, bool use_serif)
+void open_reader_fonts(ReaderFonts &f, int size_idx, bool use_serif, float ui_scale)
 {
     close_reader_fonts(f);
     static const int BODY_SIZES[4] = {22, 26, 30, 36};
     if (size_idx < 0) size_idx = 0;
     if (size_idx > 3) size_idx = 3;
-    int bs = BODY_SIZES[size_idx];
+    if (ui_scale < 0.5f) ui_scale = 0.5f;
+    if (ui_scale > 1.5f) ui_scale = 1.5f;
+
+    auto sc_font = [ui_scale](int sz) {
+        int v = (int)(sz * ui_scale + 0.5f);
+        return std::max(12, v);
+    };
+
+    int bs = sc_font(BODY_SIZES[size_idx]);
+    int title_sz = sc_font(BODY_SIZES[size_idx] + 12);
+    int h1_sz    = sc_font(BODY_SIZES[size_idx] + 7);
+    int h2_sz    = sc_font(BODY_SIZES[size_idx] + 3);
+    int h3_sz    = sc_font(BODY_SIZES[size_idx] + 1);
+    int mono_sz  = sc_font(std::max(16, BODY_SIZES[size_idx] - 3));
+    int cap_sz   = sc_font(std::max(16, BODY_SIZES[size_idx] - 5));
 
     const char *reg_p = use_serif ? "LiberationSerif" : "LiberationSans";
     const char *reg_f = use_serif ? "LiberationSerif-Regular" : "LiberationSans-Regular";
@@ -409,19 +430,19 @@ void open_reader_fonts(ReaderFonts &f, int size_idx, bool use_serif)
     f.bold        = open_font_fallback(bld_p, "LiberationSans-Bold", reg_p, bs);
     f.italic      = open_font_fallback(ita_p, "LiberationSans-Italic", reg_p, bs);
     f.bold_italic = open_font_fallback(bit_p, bld_p, reg_p, bs);
-    f.mono        = open_font_fallback("LiberationMono", "DejaVuSansMono", reg_p, std::max(16, bs - 3));
-    f.title       = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, bs + 12);
-    f.h1          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, bs + 7);
-    f.h2          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, bs + 3);
-    f.h3          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, bs + 1);
-    f.caption     = open_font_fallback(ita_p, reg_p, "LiberationSans", std::max(16, bs - 5));
+    f.mono        = open_font_fallback("LiberationMono", "DejaVuSansMono", reg_p, mono_sz);
+    f.title       = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, title_sz);
+    f.h1          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, h1_sz);
+    f.h2          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, h2_sz);
+    f.h3          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, h3_sz);
+    f.caption     = open_font_fallback(ita_p, reg_p, "LiberationSans", cap_sz);
 
     f.body_lh    = (int)(bs * 1.42);
-    f.title_lh   = (int)((bs + 12) * 1.30);
-    f.h1_lh      = (int)((bs + 7) * 1.35);
-    f.h2_lh      = (int)((bs + 3) * 1.35);
-    f.h3_lh      = (int)((bs + 1) * 1.35);
-    f.caption_lh = (int)(std::max(16, bs - 5) * 1.35);
+    f.title_lh   = (int)(title_sz * 1.30);
+    f.h1_lh      = (int)(h1_sz * 1.35);
+    f.h2_lh      = (int)(h2_sz * 1.35);
+    f.h3_lh      = (int)(h3_sz * 1.35);
+    f.caption_lh = (int)(cap_sz * 1.35);
 }
 
 void close_reader_fonts(ReaderFonts &f)
@@ -441,9 +462,9 @@ void close_reader_fonts(ReaderFonts &f)
 
 void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                       int area_x, int area_y, int area_w, int area_h,
-                      bool show_images, bool color_mode, PaginatedDoc &out_doc)
+                      bool show_images, bool color_mode, float ui_scale, PaginatedDoc &out_doc)
 {
-    Paginator p(fonts, area_x, area_y, area_w, area_h, color_mode, out_doc);
+    Paginator p(fonts, area_x, area_y, area_w, area_h, color_mode, ui_scale, out_doc);
     int link_col = color_mode ? 0x000B4DA2 : BLACK;
 
     // Article display title header on page 1
@@ -457,10 +478,10 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
         tokenize_runs(tr, fonts, FROLE_TITLE, true, BLACK, link_col, toks);
         p.layout_tokens(toks, 0, 0, fonts.title_lh, "", FROLE_TITLE, false, false);
 
-        p.cur_y += 6;
+        p.cur_y += p.s(6);
         PageRule hr = {area_x, p.cur_y, area_w, 2, color_mode ? 0x001D4E89 : BLACK};
         p.cur_page().rules.push_back(hr);
-        p.cur_y += 18;
+        p.cur_y += p.s(18);
     }
 
     for (size_t i = 0; i < article.blocks.size(); i++)
@@ -472,8 +493,8 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
             if (!show_images || b.image_url.empty())
                 continue;
 
-            int img_max_w = std::min(area_w - 24, 620);
-            int img_box_h = std::min(340, area_h / 2);
+            int img_max_w = std::min(area_w - p.s(24), p.s(620));
+            int img_box_h = std::min(p.s(340), area_h / 2);
 
             // Estimate caption lines
             std::vector<InlineToken> cap_toks;
@@ -485,11 +506,11 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                 cr.style = STYLE_ITALIC;
                 std::vector<TextRun> cruns(1, cr);
                 tokenize_runs(cruns, fonts, FROLE_CAPTION, true, 0x00333333, link_col, cap_toks);
-                cap_h = fonts.caption_lh * 2 + 8;
+                cap_h = fonts.caption_lh * 2 + p.s(8);
             }
 
-            p.add_space(10);
-            p.ensure_space(img_box_h + cap_h + 16);
+            p.add_space(p.s(10));
+            p.ensure_space(img_box_h + cap_h + p.s(16));
 
             PageImageSlot slot;
             slot.x = area_x + (area_w - img_max_w) / 2;
@@ -499,13 +520,13 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
             slot.url = b.image_url;
             slot.caption = b.caption;
             p.cur_page().images.push_back(slot);
-            p.cur_y += img_box_h + 8;
+            p.cur_y += img_box_h + p.s(8);
 
             if (!cap_toks.empty())
             {
-                p.layout_tokens(cap_toks, 20, 20, fonts.caption_lh, "", FROLE_CAPTION, false, false);
+                p.layout_tokens(cap_toks, p.s(20), p.s(20), fonts.caption_lh, "", FROLE_CAPTION, false, false);
             }
-            p.add_space(14);
+            p.add_space(p.s(14));
             continue;
         }
 
@@ -514,9 +535,9 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
             FontRole hrole = (b.level <= 1) ? FROLE_H1 : (b.level == 2 ? FROLE_H2 : FROLE_H3);
             int hlh = fonts.line_height(hrole);
 
-            p.add_space(b.level <= 1 ? 22 : 14);
+            p.add_space(b.level <= 1 ? p.s(22) : p.s(14));
             // Prevent orphan heading at bottom of page
-            p.ensure_space(hlh + fonts.body_lh * 2 + 12);
+            p.ensure_space(hlh + fonts.body_lh * 2 + p.s(12));
 
             if (!b.anchor.empty())
                 out_doc.anchor_to_page[b.anchor] = p.cur_page_idx();
@@ -529,11 +550,11 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
             {
                 PageRule hr = {area_x, p.cur_y + 2, area_w, 1, color_mode ? 0x007799BB : 0x00888888};
                 p.cur_page().rules.push_back(hr);
-                p.cur_y += 10;
+                p.cur_y += p.s(10);
             }
             else
             {
-                p.cur_y += 6;
+                p.cur_y += p.s(6);
             }
             continue;
         }
@@ -543,27 +564,27 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
             std::vector<InlineToken> toks;
             tokenize_runs(b.runs, fonts, FROLE_BODY, false, BLACK, link_col, toks);
             p.layout_tokens(toks, 0, 0, fonts.body_lh, "", FROLE_BODY, false, false);
-            p.add_space(12);
+            p.add_space(p.s(12));
             continue;
         }
 
         if (b.type == BLOCK_LIST_ITEM)
         {
-            int indent = 36 + b.level * 28;
+            int indent = p.s(36) + b.level * p.s(28);
             std::vector<InlineToken> toks;
             tokenize_runs(b.runs, fonts, FROLE_BODY, false, BLACK, link_col, toks);
             p.layout_tokens(toks, indent, 0, fonts.body_lh, b.bullet, FROLE_BOLD, false, false);
-            p.add_space(6);
+            p.add_space(p.s(6));
             continue;
         }
 
         if (b.type == BLOCK_QUOTE)
         {
-            p.add_space(6);
+            p.add_space(p.s(6));
             std::vector<InlineToken> toks;
             tokenize_runs(b.runs, fonts, FROLE_BODY, false, 0x00222222, link_col, toks);
-            p.layout_tokens(toks, 30, 16, fonts.body_lh, "", FROLE_BODY, true, false);
-            p.add_space(12);
+            p.layout_tokens(toks, p.s(30), p.s(16), fonts.body_lh, "", FROLE_BODY, true, false);
+            p.add_space(p.s(12));
             continue;
         }
 
@@ -571,28 +592,28 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
         {
             std::vector<InlineToken> toks;
             tokenize_runs(b.runs, fonts, FROLE_CAPTION, true, 0x00444444, link_col, toks);
-            p.layout_tokens(toks, 12, 12, fonts.caption_lh, "", FROLE_CAPTION, false, false);
-            p.add_space(10);
+            p.layout_tokens(toks, p.s(12), p.s(12), fonts.caption_lh, "", FROLE_CAPTION, false, false);
+            p.add_space(p.s(10));
             continue;
         }
 
         if (b.type == BLOCK_PRE)
         {
-            p.add_space(6);
+            p.add_space(p.s(6));
             std::vector<InlineToken> toks;
             tokenize_runs(b.runs, fonts, FROLE_MONO, true, 0x00111111, link_col, toks);
-            p.layout_tokens(toks, 18, 12, fonts.body_lh - 2, "", FROLE_MONO, true, false);
-            p.add_space(12);
+            p.layout_tokens(toks, p.s(18), p.s(12), fonts.body_lh - 2, "", FROLE_MONO, true, false);
+            p.add_space(p.s(12));
             continue;
         }
 
         if (b.type == BLOCK_INFOBOX_TITLE)
         {
-            p.add_space(6);
+            p.add_space(p.s(6));
             std::vector<InlineToken> toks;
             tokenize_runs(b.runs, fonts, FROLE_BOLD, true, BLACK, link_col, toks);
-            p.layout_tokens(toks, 14, 14, fonts.body_lh, "", FROLE_BOLD, false, true);
-            p.add_space(4);
+            p.layout_tokens(toks, p.s(14), p.s(14), fonts.body_lh, "", FROLE_BOLD, false, true);
+            p.add_space(p.s(4));
             continue;
         }
 
@@ -611,8 +632,8 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
 
             std::vector<InlineToken> toks;
             tokenize_runs(combined, fonts, FROLE_BODY, false, BLACK, link_col, toks);
-            p.layout_tokens(toks, 14, 14, fonts.body_lh - 2, "", FROLE_BODY, false, true);
-            p.add_space(3);
+            p.layout_tokens(toks, p.s(14), p.s(14), fonts.body_lh - 2, "", FROLE_BODY, false, true);
+            p.add_space(p.s(3));
             continue;
         }
 
@@ -620,8 +641,8 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
         {
             std::vector<InlineToken> toks;
             tokenize_runs(b.runs, fonts, FROLE_BODY, false, 0x00222222, link_col, toks);
-            p.layout_tokens(toks, 10, 10, fonts.body_lh - 2, "", FROLE_BODY, false, true);
-            p.add_space(3);
+            p.layout_tokens(toks, p.s(10), p.s(10), fonts.body_lh - 2, "", FROLE_BODY, false, true);
+            p.add_space(p.s(3));
             continue;
         }
     }

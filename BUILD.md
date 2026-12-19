@@ -25,4 +25,14 @@ Simulator keyboard shortcuts:
 - `Left` / `PageUp`: Previous page
 - `Right` / `PageDown`: Next page
 - `Backspace` / `Esc`: Back / Previous article
+- `R`: Rotate screen (Portrait / Landscape)
 - `Ctrl+Q`: Quit
+
+Simulate other PocketBook screen sizes / DPIs via environment variables:
+```bash
+# 6" 212 DPI (e.g. Touch Lux 5)
+WIKI_SIM_W=758 WIKI_SIM_H=1024 WIKI_SIM_DPI=212 ./wiki_reader_sim
+
+# 7.8" 300 DPI (e.g. InkPad 4 / InkPad Color 3)
+WIKI_SIM_W=1404 WIKI_SIM_H=1872 WIKI_SIM_DPI=300 ./wiki_reader_sim
+```

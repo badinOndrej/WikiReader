@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -124,8 +125,12 @@ struct ifont_s
 
 namespace
 {
+int g_base_w = 1072;
+int g_base_h = 1448;
+int g_screen_dpi = 300;
 int g_screen_w = 1072;
 int g_screen_h = 1448;
+int g_orientation = ROTATE0;
 SDL_Window *g_window = NULL;
 SDL_Renderer *g_renderer = NULL;
 SDL_Texture *g_texture = NULL;
@@ -140,7 +145,52 @@ int g_cur_color = BLACK;
 bool g_running = true;
 bool g_needs_present = true;
 
+void resize_sim_framebuffer(int new_w, int new_h)
+{
+    if (new_w == g_screen_w && new_h == g_screen_h && !g_fb.empty())
+        return;
+
+    g_screen_w = new_w;
+    g_screen_h = new_h;
+    g_fb.assign((size_t)g_screen_w * (size_t)g_screen_h * 3, 255);
+    g_present = g_fb;
+
+    g_screen_canvas.width = g_screen_w;
+    g_screen_canvas.height = g_screen_h;
+    g_screen_canvas.scanline = g_screen_w * 3;
+    g_screen_canvas.depth = 24;
+    g_screen_canvas.clipx1 = 0;
+    g_screen_canvas.clipy1 = 0;
+    g_screen_canvas.clipx2 = g_screen_w - 1;
+    g_screen_canvas.clipy2 = g_screen_h - 1;
+    g_screen_canvas.addr = g_fb.data();
+    g_active_canvas = &g_screen_canvas;
+
+    if (g_renderer)
+    {
+        if (g_texture) SDL_DestroyTexture(g_texture);
+        g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_RGB24,
+                                      SDL_TEXTUREACCESS_STREAMING, g_screen_w, g_screen_h);
+    }
+    if (g_window)
+    {
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(g_window, &ww, &wh);
+        // Swap window dimensions so desktop preview fits the rotated aspect nicely
+        if ((new_w > new_h && ww < wh) || (new_w < new_h && ww > wh))
+            SDL_SetWindowSize(g_window, wh, ww);
+    }
+    g_needs_present = true;
+}
+
 iv_netinfo g_netinfo = {1, "Desktop"};
+
+struct TimerEntry
+{
+    iv_timerproc proc;
+    Uint64 due_ms;
+};
+std::map<std::string, TimerEntry> g_timers;
 
 struct ToastState
 {
@@ -426,6 +476,19 @@ extern "C" {
 
 int ScreenWidth(void) { return g_screen_w; }
 int ScreenHeight(void) { return g_screen_h; }
+int get_screen_dpi(void) { return g_screen_dpi; }
+int GetOrientation(void) { return g_orientation; }
+
+void SetOrientation(int n)
+{
+    if (n < 0 || n > 3) return;
+    g_orientation = n;
+    bool landscape = (n == ROTATE90 || n == ROTATE270);
+    int nw = landscape ? g_base_h : g_base_w;
+    int nh = landscape ? g_base_w : g_base_h;
+    resize_sim_framebuffer(nw, nh);
+}
+
 void SetPanelType(int) {}
 
 void ClearScreen(void)
@@ -955,6 +1018,84 @@ iv_netinfo *NetInfo(void) { return &g_netinfo; }
 int NetConnect2(const char *, bool) { return NET_OK; }
 const char *NetError(int) { return "OK"; }
 
+void OpenNetworkInfo(void)
+{
+    Message(ICON_INFORMATION, "Network", "Connected (Desktop Simulator)", 1800);
+}
+
+void OpenControlPanel(control_panel *)
+{
+    Message(ICON_INFORMATION, "Control Panel", "Opens PocketBook Quick Settings on device.", 1800);
+}
+
+int GetBatteryPower(void)
+{
+    const char *paths[] = {
+        "/sys/class/power_supply/BAT0/capacity",
+        "/sys/class/power_supply/BAT1/capacity"
+    };
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
+    {
+        FILE *f = fopen(paths[i], "r");
+        if (f)
+        {
+            int pct = 85;
+            if (fscanf(f, "%d", &pct) == 1)
+            {
+                fclose(f);
+                if (pct < 0) pct = 0;
+                if (pct > 100) pct = 100;
+                return pct;
+            }
+            fclose(f);
+        }
+    }
+    return 85;
+}
+
+int IsCharging(void)
+{
+    const char *paths[] = {
+        "/sys/class/power_supply/BAT0/status",
+        "/sys/class/power_supply/BAT1/status"
+    };
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
+    {
+        FILE *f = fopen(paths[i], "r");
+        if (f)
+        {
+            char buf[32] = {0};
+            if (fgets(buf, sizeof(buf), f))
+            {
+                fclose(f);
+                return (strncmp(buf, "Charging", 8) == 0) ? 1 : 0;
+            }
+            fclose(f);
+        }
+    }
+    return 0;
+}
+
+void SetWeakTimer(const char *name, iv_timerproc proc, int ms)
+{
+    if (!name || !proc) return;
+    TimerEntry te;
+    te.proc = proc;
+    te.due_ms = SDL_GetTicks64() + (Uint64)(ms > 0 ? ms : 1);
+    g_timers[name] = te;
+}
+
+void ClearTimer(iv_timerproc proc)
+{
+    for (std::map<std::string, TimerEntry>::iterator it = g_timers.begin(); it != g_timers.end(); )
+    {
+        if (it->second.proc == proc)
+            it = g_timers.erase(it);
+        else
+            ++it;
+    }
+}
+
 int iv_mkdir(const char *path, int)
 {
     if (!path) return -1;
@@ -964,6 +1105,12 @@ int iv_mkdir(const char *path, int)
 
 void InkViewMain(iv_handler handler)
 {
+    if (const char *ew = getenv("WIKI_SIM_W")) { int v = atoi(ew); if (v >= 480 && v <= 2400) g_base_w = v; }
+    if (const char *eh = getenv("WIKI_SIM_H")) { int v = atoi(eh); if (v >= 480 && v <= 2400) g_base_h = v; }
+    if (const char *ed = getenv("WIKI_SIM_DPI")) { int v = atoi(ed); if (v >= 100 && v <= 600) g_screen_dpi = v; }
+    g_screen_w = g_base_w;
+    g_screen_h = g_base_h;
+
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0)
     {
         fprintf(stderr, "[sim] SDL_Init failed: %s\n", SDL_GetError());
@@ -976,9 +1123,11 @@ void InkViewMain(iv_handler handler)
         return;
     }
 
-    g_window = SDL_CreateWindow("WikiReader - PocketBook Simulator (Arrows/PgUp/PgDn: pages, Backspace: back)",
+    int win_h = 810;
+    int win_w = (int)std::lround((double)win_h * (double)g_screen_w / (double)g_screen_h);
+    g_window = SDL_CreateWindow("WikiReader - PocketBook Simulator (Arrows/PgUp/PgDn: pages, Backspace: back, R: rotate)",
                                 SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                600, 810, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+                                win_w, win_h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!g_window)
     {
         fprintf(stderr, "[sim] SDL_CreateWindow failed: %s\n", SDL_GetError());
@@ -1074,6 +1223,12 @@ void InkViewMain(iv_handler handler)
                     handler(EVT_KEYPRESS, IV_KEY_NEXT, 0);
                 else if (k == SDLK_BACKSPACE || k == SDLK_ESCAPE)
                     handler(EVT_KEYPRESS, HWKEY_PREV, 0);
+                else if (k == SDLK_r)
+                {
+                    int next_orient = (g_orientation == ROTATE0 || g_orientation == ROTATE180)
+                                          ? ROTATE90 : ROTATE0;
+                    handler(EVT_ORIENTATION, next_orient, 0);
+                }
                 else if (k == SDLK_q && (ev.key.keysym.mod & KMOD_CTRL))
                     g_running = false;
             }
@@ -1091,6 +1246,23 @@ void InkViewMain(iv_handler handler)
             g_toast.active = false;
             g_needs_present = true;
         }
+
+        // Fire due weak timers
+        std::vector<iv_timerproc> due;
+        for (std::map<std::string, TimerEntry>::iterator it = g_timers.begin(); it != g_timers.end(); )
+        {
+            if (now >= it->second.due_ms)
+            {
+                due.push_back(it->second.proc);
+                it = g_timers.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+        for (size_t i = 0; i < due.size(); i++)
+            due[i]();
 
         if (g_needs_present)
             present_frame();

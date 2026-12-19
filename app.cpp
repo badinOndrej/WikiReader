@@ -45,6 +45,11 @@ void build_sorted_langlinks()
                   return a.lang < b.lang;
               });
 }
+void status_bar_timer_cb()
+{
+    ui_refresh_status_bar_if_changed();
+    SetWeakTimer("wiki_status_tick", status_bar_timer_cb, 30000);
+}
 } // namespace
 
 AppContext::AppContext()
@@ -59,10 +64,91 @@ AppContext::AppContext()
     memset(kbd_buf, 0, sizeof(kbd_buf));
 }
 
+void UiMetrics::update(int screen_w, int screen_h, int device_dpi, bool show_status_bar)
+{
+    int short_side = std::min(screen_w, screen_h);
+    dpi = (device_dpi >= 100 && device_dpi <= 600) ? device_dpi : 300;
+
+    float dpi_scale = (device_dpi >= 100 && device_dpi <= 600)
+                          ? ((float)device_dpi / 300.0f)
+                          : ((float)short_side / 1072.0f);
+
+    // Keep horizontal chrome comfortable on narrower screens (e.g. 758px wide)
+    float width_cap = (float)short_side / 960.0f;
+    if (width_cap < dpi_scale)
+        dpi_scale = width_cap;
+
+    if (dpi_scale < 0.65f) dpi_scale = 0.65f;
+    if (dpi_scale > 1.35f) dpi_scale = 1.35f;
+
+    scale           = dpi_scale;
+    status_h        = show_status_bar ? sc(34) : 0;
+    header_h        = sc(80);
+    search_h        = sc(80);
+    tabs_h          = sc(66);
+    footer_h        = sc(78);
+    reader_top_h    = header_h;
+    reader_bot_h    = footer_h;
+    reader_margin_x = sc(36);
+    reader_margin_y = sc(18);
+    hdr_btn_h       = sc(52);
+}
+
 void refresh_home_lists()
 {
     g_app.saved_list = storage_list_saved_articles();
     g_app.history_list = storage_list_history(100);
+}
+
+void handle_orientation_change(int new_orientation)
+{
+    SetOrientation(new_orientation);
+
+    int new_w = ScreenWidth();
+    int new_h = ScreenHeight();
+    if (new_w <= 0 || new_h <= 0)
+        return;
+
+    if (new_w == g_app.width && new_h == g_app.height)
+    {
+        ui_draw_current_screen(true);
+        return;
+    }
+
+    double progress = 0.0;
+    if (g_app.has_article && g_app.paginated.pages.size() > 1)
+        progress = (double)g_app.article_page / (double)(g_app.paginated.pages.size() - 1);
+
+    g_app.width = new_w;
+    g_app.height = new_h;
+
+    // Re-decode cached images for the new viewport aspect/width
+    image_memcache_clear();
+
+    if (g_app.has_article)
+    {
+        int ax = g_app.ui.reader_margin_x;
+        int ay = g_app.ui.reader_top_bottom() + g_app.ui.reader_margin_y;
+        int aw = g_app.width - 2 * g_app.ui.reader_margin_x;
+        int ah = g_app.height - g_app.ui.reader_top_bottom() - g_app.ui.reader_bot_h - 2 * g_app.ui.reader_margin_y;
+        if (aw < 160) aw = 160;
+        if (ah < 160) ah = 160;
+
+        paginate_article(g_app.parsed_article, g_app.reader_fonts, ax, ay, aw, ah,
+                         g_app.settings.show_images, g_app.settings.color_mode, g_app.ui.scale, g_app.paginated);
+
+        int max_p = (int)g_app.paginated.pages.size() - 1;
+        if (max_p < 0) max_p = 0;
+        g_app.article_page = (int)(progress * max_p + 0.5);
+        if (g_app.article_page < 0) g_app.article_page = 0;
+        if (g_app.article_page > max_p) g_app.article_page = max_p;
+
+        storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
+    }
+
+    // Clamp overlay/home list page indices safely in ui_draw_current_screen
+    g_app.partial_flip_count = 0;
+    ui_draw_current_screen(true);
 }
 
 void reload_reader_fonts_and_repaginate()
@@ -71,19 +157,20 @@ void reload_reader_fonts_and_repaginate()
     if (g_app.has_article && g_app.paginated.pages.size() > 1)
         progress = (double)g_app.article_page / (double)(g_app.paginated.pages.size() - 1);
 
-    open_reader_fonts(g_app.reader_fonts, g_app.settings.font_size_idx, g_app.settings.use_serif);
+    g_app.ui.update(g_app.width, g_app.height, get_screen_dpi(), g_app.settings.show_status_bar);
+    open_reader_fonts(g_app.reader_fonts, g_app.settings.font_size_idx, g_app.settings.use_serif, g_app.ui.scale);
 
     if (g_app.has_article)
     {
-        int ax = READER_MARGIN_X;
-        int ay = READER_TOP_H + READER_MARGIN_Y;
-        int aw = g_app.width - 2 * READER_MARGIN_X;
-        int ah = g_app.height - READER_TOP_H - READER_BOT_H - 2 * READER_MARGIN_Y;
-        if (aw < 200) aw = 200;
-        if (ah < 200) ah = 200;
+        int ax = g_app.ui.reader_margin_x;
+        int ay = g_app.ui.reader_top_bottom() + g_app.ui.reader_margin_y;
+        int aw = g_app.width - 2 * g_app.ui.reader_margin_x;
+        int ah = g_app.height - g_app.ui.reader_top_bottom() - g_app.ui.reader_bot_h - 2 * g_app.ui.reader_margin_y;
+        if (aw < 160) aw = 160;
+        if (ah < 160) ah = 160;
 
         paginate_article(g_app.parsed_article, g_app.reader_fonts, ax, ay, aw, ah,
-                         g_app.settings.show_images, g_app.settings.color_mode, g_app.paginated);
+                         g_app.settings.show_images, g_app.settings.color_mode, g_app.ui.scale, g_app.paginated);
 
         int max_p = (int)g_app.paginated.pages.size() - 1;
         if (max_p < 0) max_p = 0;
@@ -168,15 +255,15 @@ void open_article(const std::string &lang, const std::string &title,
     parse_wikipedia_article(g_app.raw_article, g_app.parsed_article);
     build_sorted_langlinks();
 
-    int ax = READER_MARGIN_X;
-    int ay = READER_TOP_H + READER_MARGIN_Y;
-    int aw = g_app.width - 2 * READER_MARGIN_X;
-    int ah = g_app.height - READER_TOP_H - READER_BOT_H - 2 * READER_MARGIN_Y;
-    if (aw < 200) aw = 200;
-    if (ah < 200) ah = 200;
+    int ax = g_app.ui.reader_margin_x;
+    int ay = g_app.ui.reader_top_bottom() + g_app.ui.reader_margin_y;
+    int aw = g_app.width - 2 * g_app.ui.reader_margin_x;
+    int ah = g_app.height - g_app.ui.reader_top_bottom() - g_app.ui.reader_bot_h - 2 * g_app.ui.reader_margin_y;
+    if (aw < 160) aw = 160;
+    if (ah < 160) ah = 160;
 
     paginate_article(g_app.parsed_article, g_app.reader_fonts, ax, ay, aw, ah,
-                     g_app.settings.show_images, g_app.settings.color_mode, g_app.paginated);
+                     g_app.settings.show_images, g_app.settings.color_mode, g_app.ui.scale, g_app.paginated);
 
     int max_p = (int)g_app.paginated.pages.size() - 1;
     if (max_p < 0) max_p = 0;
@@ -267,25 +354,29 @@ void init_app()
     FullUpdate();
 
     wiki_api_init();
-
-    g_app.font_title   = open_ui_font("LiberationSans-Bold", "LiberationSans", 30);
-    g_app.font_bold    = open_ui_font("LiberationSans-Bold", "LiberationSans", 23);
-    g_app.font_regular = open_ui_font("LiberationSans", "LiberationSans-Regular", 22);
-    g_app.font_small   = open_ui_font("LiberationSans", "LiberationSans-Regular", 18);
-
     storage_init(APP_DATA_DIR, DB_PATH);
     storage_load_settings(g_app.settings);
-    open_reader_fonts(g_app.reader_fonts, g_app.settings.font_size_idx, g_app.settings.use_serif);
+
+    g_app.ui.update(g_app.width, g_app.height, get_screen_dpi(), g_app.settings.show_status_bar);
+
+    g_app.font_title   = open_ui_font("LiberationSans-Bold", "LiberationSans", std::max(16, g_app.ui.sc(30)));
+    g_app.font_bold    = open_ui_font("LiberationSans-Bold", "LiberationSans", std::max(14, g_app.ui.sc(23)));
+    g_app.font_regular = open_ui_font("LiberationSans", "LiberationSans-Regular", std::max(13, g_app.ui.sc(22)));
+    g_app.font_small   = open_ui_font("LiberationSans", "LiberationSans-Regular", std::max(12, g_app.ui.sc(18)));
+
+    open_reader_fonts(g_app.reader_fonts, g_app.settings.font_size_idx, g_app.settings.use_serif, g_app.ui.scale);
 
     refresh_home_lists();
     g_app.home_tab = g_app.saved_list.empty() ? TAB_SEARCH : TAB_SAVED;
     g_app.state = STATE_HOME;
 
     ui_draw_current_screen(true);
+    SetWeakTimer("wiki_status_tick", status_bar_timer_cb, 30000);
 }
 
 void shutdown_app()
 {
+    ClearTimer(status_bar_timer_cb);
     if (g_app.has_article)
     {
         storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
@@ -331,14 +422,16 @@ int main_handler(int event_type, int param_one, int param_two)
             }
             int dx = param_one - g_down_x;
             int dy = param_two - g_down_y;
-            if (g_app.state == STATE_ARTICLE && abs(dx) >= 85 && abs(dx) > abs(dy) * 3 / 2)
+            int swipe_thresh = g_app.ui.sc(85);
+            int tap_thresh = g_app.ui.sc(60);
+            if (g_app.state == STATE_ARTICLE && abs(dx) >= swipe_thresh && abs(dx) > abs(dy) * 3 / 2)
             {
                 if (dx < 0)
                     ui_handle_next_key();
                 else
                     ui_handle_prev_key();
             }
-            else if (abs(dx) < 60 && abs(dy) < 60)
+            else if (abs(dx) < tap_thresh && abs(dy) < tap_thresh)
             {
                 ui_handle_tap(param_one, param_two);
             }
@@ -361,6 +454,10 @@ int main_handler(int event_type, int param_one, int param_two)
             ui_handle_back_key();
             return 1;
         }
+        break;
+
+    case EVT_ORIENTATION:
+        handle_orientation_change(param_one);
         break;
 
     case EVT_EXIT:

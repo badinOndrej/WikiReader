@@ -34,8 +34,11 @@ struct AppSettings
     bool use_serif;         // true=LiberationSerif, false=LiberationSans
     bool show_images;       // true=load & render inline images
     bool color_mode;        // true=RGB color (Kaleido/simulator), false=grayscale
+    bool show_status_bar;   // true=show top clock/battery/Wi-Fi bar
 
-    AppSettings() : lang("en"), font_size_idx(1), use_serif(true), show_images(true), color_mode(true) {}
+    AppSettings()
+        : lang("en"), font_size_idx(1), use_serif(true),
+          show_images(true), color_mode(true), show_status_bar(true) {}
 };
 
 bool storage_init(const std::string &data_dir, const std::string &db_path);
