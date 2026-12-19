@@ -354,13 +354,25 @@ void present_frame()
 
 std::string find_font_file(const char *name)
 {
+    bool dejavu = (name && strstr(name, "DejaVu") != NULL);
     bool serif  = (name && strstr(name, "Serif") != NULL);
     bool mono   = (name && strstr(name, "Mono") != NULL);
     bool bold   = (name && strstr(name, "Bold") != NULL);
     bool italic = (name && (strstr(name, "Italic") != NULL || strstr(name, "Oblique") != NULL));
 
     std::vector<std::string> candidates;
-    if (mono)
+    if (dejavu && mono)
+    {
+        candidates.push_back("/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf");
+        candidates.push_back("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf");
+        candidates.push_back("/usr/share/fonts/liberation-mono-fonts/LiberationMono-Regular.ttf");
+    }
+    else if (dejavu)
+    {
+        candidates.push_back("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf");
+        candidates.push_back("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+    }
+    else if (mono)
     {
         candidates.push_back("/usr/share/fonts/liberation-mono-fonts/LiberationMono-Regular.ttf");
         candidates.push_back("/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf");

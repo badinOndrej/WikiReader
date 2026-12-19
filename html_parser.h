@@ -12,7 +12,8 @@ enum TextStyleFlags
     STYLE_BOLD    = 1 << 0,
     STYLE_ITALIC  = 1 << 1,
     STYLE_MONO    = 1 << 2,
-    STYLE_LINK    = 1 << 3
+    STYLE_LINK    = 1 << 3,
+    STYLE_MATH    = 1 << 4
 };
 
 struct TextRun
@@ -21,6 +22,7 @@ struct TextRun
     int style;
     std::string link_title;  // Wikipedia article title if internal link
     std::string link_anchor; // Optional #anchor
+    std::string mathml;      // Raw <math>...</math> XML for unified 2D math rendering
 
     TextRun() : style(STYLE_REGULAR) {}
 };
@@ -52,6 +54,7 @@ enum BlockType
     BLOCK_QUOTE,
     BLOCK_NOTE,
     BLOCK_PRE,
+    BLOCK_MATH,
     BLOCK_INFOBOX_TITLE,
     BLOCK_INFOBOX_SUBHEADER,
     BLOCK_INFOBOX_ROW,
@@ -73,6 +76,7 @@ struct DocBlock
     std::vector<TableCell> cells; // structured columns for BLOCK_TABLE_ROW
     std::string image_url;    // for BLOCK_IMAGE
     std::string caption;      // for BLOCK_IMAGE
+    std::string mathml;       // raw <math>...</math> XML for 2D BLOCK_MATH rendering
 
     DocBlock() : type(BLOCK_PARAGRAPH), level(0), group_id(0), row_in_group(-1) {}
 };
@@ -89,5 +93,6 @@ struct ParsedArticle
 };
 
 void parse_wikipedia_article(const WikiArticleRaw &raw, ParsedArticle &out);
+std::string format_latex_math(const std::string &latex);
 
 #endif // WIKI_READER_HTML_PARSER_H

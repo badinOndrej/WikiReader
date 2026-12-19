@@ -3,6 +3,7 @@
 
 #include "html_parser.h"
 #include "inkview.h"
+#include "math_layout.h"
 
 #include <map>
 #include <set>
@@ -16,6 +17,7 @@ enum FontRole
     FROLE_ITALIC,
     FROLE_BOLD_ITALIC,
     FROLE_MONO,
+    FROLE_MATH,
     FROLE_TITLE,
     FROLE_H1,
     FROLE_H2,
@@ -30,11 +32,13 @@ struct ReaderFonts
     ifont *italic;
     ifont *bold_italic;
     ifont *mono;
+    ifont *math;
     ifont *title;
     ifont *h1;
     ifont *h2;
     ifont *h3;
     ifont *caption;
+    MathFontSet math_fonts;
 
     int body_lh;
     int title_lh;
@@ -102,6 +106,8 @@ struct LayoutPage
 {
     std::vector<PageRule> rules;
     std::vector<PageTextSeg> texts;
+    std::vector<MathTextDraw> math_texts;
+    std::vector<MathLineDraw> math_lines;
     std::vector<PageImageSlot> images;
     std::vector<PageLinkHitbox> links;
     std::vector<PageToggleHitbox> toggles;

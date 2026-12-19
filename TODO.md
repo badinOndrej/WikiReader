@@ -11,7 +11,7 @@
 ## 2. Wikipedia Content & Rendering
 - [x] **Tap-to-zoom image viewer**: Tapping an inline image opens a full-screen viewer with higher-resolution scaling and the full caption.
 - [x] **Better tables & infoboxes**: Improve column alignment and allow expanding/collapsing long infoboxes and data tables instead of hard row caps.
-- [ ] **Math formula rendering**: Render Wikimedia `<math>` formulas cleanly (either via their rasterized PNG thumbnails or Unicode/symbol formatting instead of raw LaTeX `alt` text).
+- [x] **Math formula rendering**: Render Wikimedia `<math>` formulas cleanly (either via their rasterized PNG thumbnails or Unicode/symbol formatting instead of raw LaTeX `alt` text).
 - [ ] **Optional References / Footnotes**: Add a setting to include the References section and/or show inline citation popups on tap.
 - [ ] **Search suggestions (`Did you mean…`)**: Surface MediaWiki `searchinfo.suggestion` and exact-title shortcuts on the Search screen.
 - [ ] **Image loading indicator**: Show brief visual feedback when fetching uncached images on slow Wi-Fi connections.
@@ -22,3 +22,4 @@
 - [ ] **E-ink refresh cadence**: Make the full-refresh page interval configurable in Settings.
 - [ ] **Home screen discovery feed**: Optional *Featured Article* / *On This Day* card on the Home screen when online.
 - [ ] **Offline `.zim` archive support (future)**: Optional local Kiwix `.zim` reader mode for fully offline Wikipedia without Wi-Fi.
+- [ ] **UI language**: Ability to change the UI language from the settings, not just articles

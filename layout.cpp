@@ -18,6 +18,7 @@ ifont *open_font_fallback(const char *p1, const char *p2, const char *p3, int si
 
 FontRole style_to_role(int style)
 {
+    if (style & STYLE_MATH) return FROLE_MATH;
     if (style & STYLE_MONO) return FROLE_MONO;
     bool b = (style & STYLE_BOLD) != 0;
     bool it = (style & STYLE_ITALIC) != 0;
@@ -36,7 +37,11 @@ struct InlineToken
     std::string link_title;
     std::string link_anchor;
     bool is_space;
+    bool is_math;
+    MathRenderResult math_box;
     int width;
+
+    InlineToken() : font(FROLE_BODY), color(BLACK), is_link(false), is_space(false), is_math(false), width(0) {}
 };
 
 int measure_text(const ReaderFonts &fonts, FontRole role, const std::string &s)
@@ -51,7 +56,8 @@ int measure_text(const ReaderFonts &fonts, FontRole role, const std::string &s)
 
 void tokenize_runs(const std::vector<TextRun> &runs, const ReaderFonts &fonts,
                    FontRole forced_role, bool force_role, int base_color, int link_color,
-                   std::vector<InlineToken> &out)
+                   std::vector<InlineToken> &out,
+                   int max_math_w = 600, bool color_mode = false, float ui_scale = 1.0f)
 {
     out.clear();
     for (size_t i = 0; i < runs.size(); i++)
@@ -61,6 +67,27 @@ void tokenize_runs(const std::vector<TextRun> &runs, const ReaderFonts &fonts,
         bool is_link = ((r.style & STYLE_LINK) != 0) &&
                        (!r.link_title.empty() || !r.link_anchor.empty());
         int col = is_link ? link_color : base_color;
+
+        // Unified 2D MathML rendering for every inline <math> element!
+        if (!r.mathml.empty())
+        {
+            InlineToken mtok;
+            if (layout_mathml_2d(r.mathml, fonts.math_fonts, std::max(80, max_math_w),
+                                 color_mode, ui_scale, mtok.math_box))
+            {
+                mtok.text = r.text;
+                mtok.font = FROLE_MATH;
+                mtok.color = col;
+                mtok.is_link = is_link;
+                mtok.link_title = r.link_title;
+                mtok.link_anchor = r.link_anchor;
+                mtok.is_space = false;
+                mtok.is_math = true;
+                mtok.width = mtok.math_box.width;
+                out.push_back(mtok);
+                continue;
+            }
+        }
 
         size_t pos = 0;
         while (pos < r.text.size())
@@ -157,11 +184,75 @@ struct Paginator
             cur_y += px;
     }
 
-    void emit_line(const std::vector<InlineToken> &line_toks, int left_x, int lh,
-                   bool draw_quote_bar, bool draw_infobox_bg)
+    void blit_math_box(LayoutPage &pg, const MathRenderResult &mres, int ox, int oy) const
     {
-        ensure_space(lh);
+        for (size_t ri = 0; ri < mres.rects.size(); ri++)
+        {
+            MathRectDraw r = mres.rects[ri];
+            pg.rules.push_back({ox + r.x, oy + r.y, r.w, r.h, r.color});
+        }
+        for (size_t li = 0; li < mres.lines.size(); li++)
+        {
+            MathLineDraw l = mres.lines[li];
+            l.x1 += ox; l.y1 += oy;
+            l.x2 += ox; l.y2 += oy;
+            pg.math_lines.push_back(l);
+        }
+        for (size_t ti = 0; ti < mres.texts.size(); ti++)
+        {
+            MathTextDraw t = mres.texts[ti];
+            t.x += ox;
+            t.y += oy;
+            pg.math_texts.push_back(t);
+        }
+    }
+
+    int calc_text_axis(int lh) const
+    {
+        int a = (fonts.math_fonts.font_h[0] * 55) / 100;
+        if (lh < fonts.body_lh && fonts.body_lh > 0)
+            a = (a * lh) / fonts.body_lh;
+        if (a < 6) a = lh / 2;
+        return a;
+    }
+
+    void emit_line(const std::vector<InlineToken> &line_toks, int left_x, int lh,
+                   bool draw_quote_bar, bool draw_infobox_bg,
+                   const std::string &hanging_prefix = "", FontRole prefix_font = FROLE_BODY)
+    {
+        int text_axis = calc_text_axis(lh);
+        int line_asc = text_axis;
+        int line_desc = std::max(1, lh - text_axis);
+
+        for (size_t i = 0; i < line_toks.size(); i++)
+        {
+            if (line_toks[i].is_math)
+            {
+                int ma = line_toks[i].math_box.axis_y;
+                int md = line_toks[i].math_box.height - ma;
+                if (ma > line_asc) line_asc = ma;
+                if (md + s(2) > line_desc) line_desc = md + s(2);
+            }
+        }
+        int actual_lh = line_asc + line_desc;
+        ensure_space(actual_lh);
         LayoutPage &pg = cur_page();
+        int text_y = cur_y + line_asc - text_axis;
+
+        if (!hanging_prefix.empty())
+        {
+            int pw = measure_text(fonts, prefix_font, hanging_prefix);
+            PageTextSeg pseg;
+            pseg.x = std::max(area_x, left_x - pw - 6);
+            pseg.y = text_y;
+            pseg.w = pw;
+            pseg.h = lh;
+            pseg.font = prefix_font;
+            pseg.color = BLACK;
+            pseg.underline = false;
+            pseg.text = hanging_prefix;
+            pg.texts.push_back(pseg);
+        }
 
         if (draw_infobox_bg)
         {
@@ -169,11 +260,11 @@ struct Paginator
             bg.x = area_x;
             bg.y = cur_y - 2;
             bg.w = area_w;
-            bg.h = lh + 4;
+            bg.h = actual_lh + 4;
             bg.color = color_mode ? 0x00EEF3F8 : 0x00F4F4F4;
             pg.rules.push_back(bg);
 
-            PageRule lbar = {area_x, cur_y - 2, 3, lh + 4, color_mode ? 0x00336699 : 0x00777777};
+            PageRule lbar = {area_x, cur_y - 2, 3, actual_lh + 4, color_mode ? 0x00336699 : 0x00777777};
             pg.rules.push_back(lbar);
         }
         else if (draw_quote_bar)
@@ -182,24 +273,45 @@ struct Paginator
             bar.x = area_x + 12;
             bar.y = cur_y;
             bar.w = 4;
-            bar.h = lh;
+            bar.h = actual_lh;
             bar.color = color_mode ? 0x00336699 : 0x00666666;
             pg.rules.push_back(bar);
         }
 
-        // Merge adjacent tokens with identical style & link target to reduce draw calls
+        // Merge adjacent non-math tokens with identical style & link target to reduce draw calls
         int x = left_x;
         size_t i = 0;
         while (i < line_toks.size())
         {
             const InlineToken &first = line_toks[i];
+            if (first.is_math)
+            {
+                int my = cur_y + line_asc - first.math_box.axis_y;
+                blit_math_box(pg, first.math_box, x, my);
+                if (first.is_link)
+                {
+                    PageLinkHitbox hb;
+                    hb.x = x - 4;
+                    hb.y = my - 4;
+                    hb.w = first.width + 8;
+                    hb.h = first.math_box.height + 8;
+                    hb.target_title = first.link_title;
+                    hb.target_anchor = first.link_anchor;
+                    pg.links.push_back(hb);
+                }
+                x += first.width;
+                i++;
+                continue;
+            }
+
             std::string merged = first.text;
             int seg_w = first.width;
             size_t j = i + 1;
             while (j < line_toks.size())
             {
                 const InlineToken &nxt = line_toks[j];
-                if (nxt.font == first.font &&
+                if (!nxt.is_math &&
+                    nxt.font == first.font &&
                     nxt.color == first.color &&
                     nxt.is_link == first.is_link &&
                     nxt.link_title == first.link_title &&
@@ -221,7 +333,7 @@ struct Paginator
 
             PageTextSeg seg;
             seg.x = x;
-            seg.y = cur_y;
+            seg.y = text_y;
             seg.w = exact_w;
             seg.h = lh;
             seg.font = first.font;
@@ -234,7 +346,7 @@ struct Paginator
             {
                 PageLinkHitbox hb;
                 hb.x = x - 4;
-                hb.y = cur_y - 5;
+                hb.y = text_y - 5;
                 hb.w = exact_w + 8;
                 hb.h = lh + 10;
                 hb.target_title = first.link_title;
@@ -246,7 +358,7 @@ struct Paginator
             i = j;
         }
 
-        cur_y += lh;
+        cur_y += actual_lh;
     }
 
     void layout_tokens(const std::vector<InlineToken> &tokens, int left_indent, int right_indent,
@@ -267,22 +379,8 @@ struct Paginator
                 line.pop_back();
             if (line.empty()) return;
 
-            if (first_line && !hanging_prefix.empty())
-            {
-                ensure_space(lh);
-                int pw = measure_text(fonts, prefix_font, hanging_prefix);
-                PageTextSeg pseg;
-                pseg.x = std::max(area_x, x0 - pw - 6);
-                pseg.y = cur_y;
-                pseg.w = pw;
-                pseg.h = lh;
-                pseg.font = prefix_font;
-                pseg.color = BLACK;
-                pseg.underline = false;
-                pseg.text = hanging_prefix;
-                cur_page().texts.push_back(pseg);
-            }
-            emit_line(line, x0, lh, quote_bar, infobox_bg);
+            emit_line(line, x0, lh, quote_bar, infobox_bg,
+                      first_line ? hanging_prefix : "", prefix_font);
             line.clear();
             line_w = 0;
             first_line = false;
@@ -317,6 +415,13 @@ struct Paginator
                 flush_line();
                 line.push_back(tok);
                 line_w = tok.width;
+            }
+            else if (tok.is_math)
+            {
+                if (!line.empty()) flush_line();
+                line.push_back(tok);
+                line_w = tok.width;
+                flush_line();
             }
             else
             {
@@ -405,6 +510,13 @@ struct Paginator
                 line.push_back(tok);
                 line_w = tok.width;
             }
+            else if (tok.is_math)
+            {
+                if (!line.empty()) push_line();
+                line.push_back(tok);
+                line_w = tok.width;
+                push_line();
+            }
             else
             {
                 if (!line.empty()) push_line();
@@ -441,6 +553,7 @@ struct Paginator
     void emit_cell_lines(const std::vector<std::vector<InlineToken> > &lines, int cell_x, int start_y, int lh)
     {
         LayoutPage &pg = cur_page();
+        int text_axis = calc_text_axis(lh);
         for (size_t li = 0; li < lines.size(); li++)
         {
             const std::vector<InlineToken> &lt = lines[li];
@@ -450,13 +563,34 @@ struct Paginator
             while (i < lt.size())
             {
                 const InlineToken &first = lt[i];
+                if (first.is_math)
+                {
+                    int my = ly + text_axis - first.math_box.axis_y;
+                    blit_math_box(pg, first.math_box, x, my);
+                    if (first.is_link)
+                    {
+                        PageLinkHitbox hb;
+                        hb.x = x - 3;
+                        hb.y = my - 4;
+                        hb.w = first.width + 6;
+                        hb.h = first.math_box.height + 8;
+                        hb.target_title = first.link_title;
+                        hb.target_anchor = first.link_anchor;
+                        pg.links.push_back(hb);
+                    }
+                    x += first.width;
+                    i++;
+                    continue;
+                }
+
                 std::string merged = first.text;
                 int seg_w = first.width;
                 size_t j = i + 1;
                 while (j < lt.size())
                 {
                     const InlineToken &nxt = lt[j];
-                    if (nxt.font == first.font &&
+                    if (!nxt.is_math &&
+                        nxt.font == first.font &&
                         nxt.color == first.color &&
                         nxt.is_link == first.is_link &&
                         nxt.link_title == first.link_title &&
@@ -550,7 +684,7 @@ struct Paginator
 } // namespace
 
 ReaderFonts::ReaderFonts()
-    : body(NULL), bold(NULL), italic(NULL), bold_italic(NULL), mono(NULL),
+    : body(NULL), bold(NULL), italic(NULL), bold_italic(NULL), mono(NULL), math(NULL),
       title(NULL), h1(NULL), h2(NULL), h3(NULL), caption(NULL),
       body_lh(34), title_lh(50), h1_lh(42), h2_lh(38), h3_lh(34), caption_lh(26)
 {
@@ -564,6 +698,7 @@ ifont *ReaderFonts::get(FontRole r) const
     case FROLE_ITALIC: return italic ? italic : body;
     case FROLE_BOLD_ITALIC: return bold_italic ? bold_italic : (bold ? bold : body);
     case FROLE_MONO: return mono ? mono : body;
+    case FROLE_MATH: return math ? math : body;
     case FROLE_TITLE: return title ? title : (bold ? bold : body);
     case FROLE_H1: return h1 ? h1 : (bold ? bold : body);
     case FROLE_H2: return h2 ? h2 : (bold ? bold : body);
@@ -619,12 +754,14 @@ void open_reader_fonts(ReaderFonts &f, int size_idx, bool use_serif, float ui_sc
     f.bold        = open_font_fallback(bld_p, "LiberationSans-Bold", reg_p, bs);
     f.italic      = open_font_fallback(ita_p, "LiberationSans-Italic", reg_p, bs);
     f.bold_italic = open_font_fallback(bit_p, bld_p, reg_p, bs);
-    f.mono        = open_font_fallback("LiberationMono", "DejaVuSansMono", reg_p, mono_sz);
+    f.mono        = open_font_fallback("DejaVuSansMono", "LiberationMono", reg_p, mono_sz);
+    f.math        = open_font_fallback("DejaVuSans", "DejaVuSansMono", reg_p, bs);
     f.title       = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, title_sz);
     f.h1          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, h1_sz);
     f.h2          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, h2_sz);
     f.h3          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, h3_sz);
     f.caption     = open_font_fallback(ita_p, reg_p, "LiberationSans", cap_sz);
+    open_math_fonts(f.math_fonts, bs);
 
     f.body_lh    = (int)(bs * 1.42);
     f.title_lh   = (int)(title_sz * 1.30);
@@ -641,11 +778,13 @@ void close_reader_fonts(ReaderFonts &f)
     if (f.italic) CloseFont(f.italic);
     if (f.bold_italic) CloseFont(f.bold_italic);
     if (f.mono) CloseFont(f.mono);
+    if (f.math) CloseFont(f.math);
     if (f.title) CloseFont(f.title);
     if (f.h1) CloseFont(f.h1);
     if (f.h2) CloseFont(f.h2);
     if (f.h3) CloseFont(f.h3);
     if (f.caption) CloseFont(f.caption);
+    close_math_fonts(f.math_fonts);
     f = ReaderFonts();
 }
 
@@ -755,7 +894,7 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
         if (b.type == BLOCK_PARAGRAPH)
         {
             std::vector<InlineToken> toks;
-            tokenize_runs(b.runs, fonts, FROLE_BODY, false, BLACK, link_col, toks);
+            tokenize_runs(b.runs, fonts, FROLE_BODY, false, BLACK, link_col, toks, area_w, color_mode, ui_scale);
             p.layout_tokens(toks, 0, 0, fonts.body_lh, "", FROLE_BODY, false, false);
             p.add_space(p.s(12));
             continue;
@@ -765,7 +904,8 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
         {
             int indent = p.s(36) + b.level * p.s(28);
             std::vector<InlineToken> toks;
-            tokenize_runs(b.runs, fonts, FROLE_BODY, false, BLACK, link_col, toks);
+            tokenize_runs(b.runs, fonts, FROLE_BODY, false, BLACK, link_col, toks,
+                          std::max(p.s(120), area_w - indent), color_mode, ui_scale);
             p.layout_tokens(toks, indent, 0, fonts.body_lh, b.bullet, FROLE_BOLD, false, false);
             p.add_space(p.s(6));
             continue;
@@ -775,7 +915,8 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
         {
             p.add_space(p.s(6));
             std::vector<InlineToken> toks;
-            tokenize_runs(b.runs, fonts, FROLE_BODY, false, 0x00222222, link_col, toks);
+            tokenize_runs(b.runs, fonts, FROLE_BODY, false, 0x00222222, link_col, toks,
+                          std::max(p.s(120), area_w - p.s(46)), color_mode, ui_scale);
             p.layout_tokens(toks, p.s(30), p.s(16), fonts.body_lh, "", FROLE_BODY, true, false);
             p.add_space(p.s(12));
             continue;
@@ -797,6 +938,81 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
             tokenize_runs(b.runs, fonts, FROLE_MONO, true, 0x00111111, link_col, toks);
             p.layout_tokens(toks, p.s(18), p.s(12), fonts.body_lh - 2, "", FROLE_MONO, true, false);
             p.add_space(p.s(12));
+            continue;
+        }
+
+        if (b.type == BLOCK_MATH)
+        {
+            p.add_space(p.s(8));
+            int pad_x = p.s(12);
+            int pad_y = p.s(8);
+            int max_w = std::max(p.s(120), area_w - 2 * pad_x);
+
+            // Preferred path: true 2D MathML box-layout renderer, centered cleanly on the page
+            // (same typography & rendering as inline formulas, no colored box)
+            MathRenderResult mres;
+            if (!b.mathml.empty() &&
+                layout_mathml_2d(b.mathml, fonts.math_fonts, max_w, color_mode, ui_scale, mres))
+            {
+                int rh = mres.height + 2 * pad_y;
+                p.ensure_space(rh);
+
+                LayoutPage &pg = p.cur_page();
+                int ox = area_x + pad_x + std::max(0, (max_w - mres.width) / 2);
+                int oy = p.cur_y + pad_y;
+                p.blit_math_box(pg, mres, ox, oy);
+
+                p.cur_y += rh;
+                p.add_space(p.s(10));
+                continue;
+            }
+
+            // Fallback path for non-MathML equations (e.g. legacy LaTeX-only snippets)
+            std::string full_math;
+            for (size_t r = 0; r < b.runs.size(); r++)
+                full_math += b.runs[r].text;
+
+            std::vector<std::vector<InlineToken> > all_lines;
+            size_t pos = 0;
+            while (pos < full_math.size())
+            {
+                size_t nl = full_math.find('\n', pos);
+                std::string raw_line = (nl == std::string::npos) ? full_math.substr(pos) : full_math.substr(pos, nl - pos);
+                raw_line = trim_whitespace(raw_line);
+                if (!raw_line.empty())
+                {
+                    TextRun lr;
+                    lr.text = raw_line;
+                    lr.style = STYLE_MATH;
+                    std::vector<TextRun> lruns(1, lr);
+                    std::vector<InlineToken> toks;
+                    tokenize_runs(lruns, fonts, FROLE_MATH, true, BLACK, link_col, toks, max_w, color_mode, ui_scale);
+                    std::vector<std::vector<InlineToken> > wrapped;
+                    p.wrap_tokens_to_lines(toks, max_w, wrapped);
+                    for (size_t wi = 0; wi < wrapped.size(); wi++)
+                        all_lines.push_back(wrapped[wi]);
+                }
+                if (nl == std::string::npos) break;
+                pos = nl + 1;
+            }
+
+            if (!all_lines.empty())
+            {
+                int rh = (int)all_lines.size() * fonts.body_lh + 2 * pad_y;
+                p.ensure_space(rh);
+
+                int start_x = area_x + pad_x;
+                if (all_lines.size() == 1)
+                {
+                    int lw = 0;
+                    for (size_t k = 0; k < all_lines[0].size(); k++) lw += all_lines[0][k].width;
+                    if (lw < max_w)
+                        start_x = area_x + (area_w - lw) / 2;
+                }
+                p.emit_cell_lines(all_lines, start_x, p.cur_y + pad_y, fonts.body_lh);
+                p.cur_y += rh;
+            }
+            p.add_space(p.s(10));
             continue;
         }
 
@@ -886,8 +1102,8 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                     kr.style = STYLE_BOLD;
                     std::vector<TextRun> kruns(1, kr);
                     std::vector<InlineToken> ktoks, vtoks;
-                    tokenize_runs(kruns, fonts, FROLE_BOLD, true, BLACK, link_col, ktoks);
-                    tokenize_runs(ib.runs, fonts, FROLE_BODY, false, BLACK, link_col, vtoks);
+                    tokenize_runs(kruns, fonts, FROLE_BOLD, true, BLACK, link_col, ktoks, key_col_w, color_mode, ui_scale);
+                    tokenize_runs(ib.runs, fonts, FROLE_BODY, false, BLACK, link_col, vtoks, val_col_w, color_mode, ui_scale);
 
                     std::vector<std::vector<InlineToken> > klines, vlines;
                     p.wrap_tokens_to_lines(ktoks, key_col_w, klines);
@@ -1049,8 +1265,10 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                                 cw += col_w[(size_t)k];
                         }
                         std::vector<InlineToken> ctoks;
-                        tokenize_runs(rb->cells[(size_t)ci].runs, fonts, FROLE_BODY, false, BLACK, link_col, ctoks);
-                        p.wrap_tokens_to_lines(ctoks, std::max(p.s(32), cw - 2 * pad_x), wrapped[(size_t)ci]);
+                        int cell_inner_w = std::max(p.s(32), cw - 2 * pad_x);
+                        tokenize_runs(rb->cells[(size_t)ci].runs, fonts, FROLE_BODY, false, BLACK, link_col, ctoks,
+                                      cell_inner_w, color_mode, ui_scale);
+                        p.wrap_tokens_to_lines(ctoks, cell_inner_w, wrapped[(size_t)ci]);
                         if ((int)wrapped[(size_t)ci].size() > max_lines)
                             max_lines = (int)wrapped[(size_t)ci].size();
                     }
@@ -1140,7 +1358,8 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                     }
 
                     std::vector<InlineToken> toks;
-                    tokenize_runs(card_runs, fonts, FROLE_BODY, false, 0x00222222, link_col, toks);
+                    tokenize_runs(card_runs, fonts, FROLE_BODY, false, 0x00222222, link_col, toks,
+                                  std::max(p.s(120), area_w - p.s(20)), color_mode, ui_scale);
                     p.layout_tokens(toks, p.s(10), p.s(10), row_lh, "", FROLE_BODY, false, true);
                     p.add_space(p.s(3));
                 }
@@ -1222,5 +1441,28 @@ void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
                 FillArea(xx, uy, dot_w, 2, uline_col);
             }
         }
+    }
+
+    // 4. 2D Math vector strokes (stretchy parentheses, radicals, braces) & positioned glyphs
+    for (size_t i = 0; i < page.math_lines.size(); i++)
+    {
+        const MathLineDraw &l = page.math_lines[i];
+        DrawLine(l.x1, l.y1, l.x2, l.y2, l.color);
+        if (l.thickness >= 2)
+        {
+            int dx = abs(l.x2 - l.x1);
+            int dy = abs(l.y2 - l.y1);
+            if (dy >= dx)
+                DrawLine(l.x1 + 1, l.y1, l.x2 + 1, l.y2, l.color);
+            else
+                DrawLine(l.x1, l.y1 + 1, l.x2, l.y2 + 1, l.color);
+        }
+    }
+    for (size_t i = 0; i < page.math_texts.size(); i++)
+    {
+        const MathTextDraw &t = page.math_texts[i];
+        if (!t.font || t.text.empty()) continue;
+        SetFont(t.font, t.color);
+        DrawString(t.x, t.y, t.text.c_str());
     }
 }
