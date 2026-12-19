@@ -35,10 +35,11 @@ struct AppSettings
     bool show_images;       // true=load & render inline images
     bool color_mode;        // true=RGB color (Kaleido/simulator), false=grayscale
     bool show_status_bar;   // true=show top clock/battery/Wi-Fi bar
+    int ref_mode;           // 0=Off, 1=Popups, 2=Full (Popups + References section)
 
     AppSettings()
         : lang("en"), font_size_idx(1), use_serif(true),
-          show_images(true), color_mode(true), show_status_bar(true) {}
+          show_images(true), color_mode(true), show_status_bar(true), ref_mode(1) {}
 };
 
 bool storage_init(const std::string &data_dir, const std::string &db_path);

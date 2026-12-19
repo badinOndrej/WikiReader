@@ -12,9 +12,10 @@
 - [x] **Tap-to-zoom image viewer**: Tapping an inline image opens a full-screen viewer with higher-resolution scaling and the full caption.
 - [x] **Better tables & infoboxes**: Improve column alignment and allow expanding/collapsing long infoboxes and data tables instead of hard row caps.
 - [x] **Math formula rendering**: Render Wikimedia `<math>` formulas cleanly (either via their rasterized PNG thumbnails or Unicode/symbol formatting instead of raw LaTeX `alt` text).
-- [ ] **Optional References / Footnotes**: Add a setting to include the References section and/or show inline citation popups on tap.
-- [ ] **Search suggestions (`Did you mean…`)**: Surface MediaWiki `searchinfo.suggestion` and exact-title shortcuts on the Search screen.
-- [ ] **Image loading indicator**: Show brief visual feedback when fetching uncached images on slow Wi-Fi connections.
+- [x] **Optional References / Footnotes**: Add a setting to include the References section and/or show inline citation popups on tap.
+- [x] **Search suggestions (`Did you mean…`)**: Surface MediaWiki `searchinfo.suggestion` and exact-title shortcuts on the Search screen.
+- [x] **Image loading indicator**: Show brief visual feedback when fetching uncached images on slow Wi-Fi connections.
+- [x] **GIF support**: Including animations in the full-screen image viewer
 
 ## 3. Reading Ergonomics & Extras
 - [ ] **Find in article**: Search for a word or phrase inside the currently open article and jump between highlighted matches.
@@ -23,3 +24,4 @@
 - [ ] **Home screen discovery feed**: Optional *Featured Article* / *On This Day* card on the Home screen when online.
 - [ ] **Offline `.zim` archive support (future)**: Optional local Kiwix `.zim` reader mode for fully offline Wikipedia without Wi-Fi.
 - [ ] **UI language**: Ability to change the UI language from the settings, not just articles
+- [ ] **Clear search field**: Option to clear the search field for a new search

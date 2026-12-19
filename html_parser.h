@@ -3,17 +3,19 @@
 
 #include "wiki_api.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
 enum TextStyleFlags
 {
-    STYLE_REGULAR = 0,
-    STYLE_BOLD    = 1 << 0,
-    STYLE_ITALIC  = 1 << 1,
-    STYLE_MONO    = 1 << 2,
-    STYLE_LINK    = 1 << 3,
-    STYLE_MATH    = 1 << 4
+    STYLE_REGULAR  = 0,
+    STYLE_BOLD     = 1 << 0,
+    STYLE_ITALIC   = 1 << 1,
+    STYLE_MONO     = 1 << 2,
+    STYLE_LINK     = 1 << 3,
+    STYLE_MATH     = 1 << 4,
+    STYLE_CITATION = 1 << 5
 };
 
 struct TextRun
@@ -81,6 +83,14 @@ struct DocBlock
     DocBlock() : type(BLOCK_PARAGRAPH), level(0), group_id(0), row_in_group(-1) {}
 };
 
+struct ArticleCitation
+{
+    std::string id;         // e.g. "cite_note-1"
+    std::string text;       // Clean readable citation text
+    std::string link_title; // Optional first internal Wikipedia article linked in citation
+    std::string link_label; // Display label for that internal link
+};
+
 struct ParsedArticle
 {
     std::string lang;
@@ -90,9 +100,10 @@ struct ParsedArticle
     std::vector<CollapsibleGroup> groups;
     std::vector<WikiSection> sections;
     std::vector<WikiLangLink> langlinks;
+    std::map<std::string, ArticleCitation> citations;
 };
 
-void parse_wikipedia_article(const WikiArticleRaw &raw, ParsedArticle &out);
+void parse_wikipedia_article(const WikiArticleRaw &raw, ParsedArticle &out, int ref_mode = 1);
 std::string format_latex_math(const std::string &latex);
 
 #endif // WIKI_READER_HTML_PARSER_H

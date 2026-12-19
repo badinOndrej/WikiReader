@@ -209,9 +209,28 @@ void draw_footer_pagination(int cur_page, int total_pages, const char *extra_lef
                  buf, ALIGN_CENTER | VALIGN_MIDDLE | DOTS);
 }
 
-int home_list_y()
+int home_tabs_bottom()
 {
     return g_app.ui.header_bottom() + g_app.ui.search_h + g_app.ui.tabs_h;
+}
+
+int home_search_banner_row_h()
+{
+    return S(64);
+}
+
+int home_search_banners_h()
+{
+    if (g_app.home_tab != TAB_SEARCH) return 0;
+    int cnt = 0;
+    if (!g_app.search_suggestion.empty()) cnt++;
+    if (!g_app.search_exact_title.empty()) cnt++;
+    return cnt * home_search_banner_row_h();
+}
+
+int home_list_y()
+{
+    return home_tabs_bottom() + home_search_banners_h();
 }
 
 int home_row_height()
@@ -329,6 +348,51 @@ void draw_home_screen()
     draw_button(pad + 3 * (bw + gap), tby, bw, bh, "Random", false);
     draw_button(pad + 4 * (bw + gap), tby, bw, bh, "Settings", false);
 
+    // 3b. Search suggestions ("Did you mean...") & exact-title direct shortcut banners
+    if (g_app.home_tab == TAB_SEARCH)
+    {
+        int by_cur = home_tabs_bottom();
+        int brh = home_search_banner_row_h();
+        bool col = g_app.settings.color_mode;
+        int pill_w = S(124);
+        int pill_h = S(42);
+        int pad_b = S(20);
+
+        if (!g_app.search_suggestion.empty())
+        {
+            int bg = col ? 0x00EEF5FD : 0x00F3F3F3;
+            int fg = col ? 0x001D4E89 : BLACK;
+            FillArea(0, by_cur, g_app.width, brh, bg);
+            FillArea(0, by_cur + brh - 1, g_app.width, 1, col ? 0x00B8CBE0 : 0x00BBBBBB);
+            FillArea(0, by_cur, S(5), brh, fg);
+
+            std::string txt = "Did you mean:  " + g_app.search_suggestion;
+            SetFont(g_app.font_bold, fg);
+            DrawTextRect(pad_b, by_cur, g_app.width - 2 * pad_b - pill_w - S(12), brh,
+                         txt.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+            draw_button(g_app.width - pad_b - pill_w, by_cur + (brh - pill_h) / 2,
+                        pill_w, pill_h, "Search", false);
+            by_cur += brh;
+        }
+
+        if (!g_app.search_exact_title.empty())
+        {
+            int bg = col ? 0x00EBF6EE : 0x00EFEFEF;
+            int fg = col ? 0x00155724 : BLACK;
+            FillArea(0, by_cur, g_app.width, brh, bg);
+            FillArea(0, by_cur + brh - 1, g_app.width, 1, col ? 0x00B2D4BC : 0x00BBBBBB);
+            FillArea(0, by_cur, S(5), brh, fg);
+
+            std::string txt = "Exact match:  " + g_app.search_exact_title;
+            SetFont(g_app.font_bold, fg);
+            DrawTextRect(pad_b, by_cur, g_app.width - 2 * pad_b - pill_w - S(12), brh,
+                         txt.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+            draw_button(g_app.width - pad_b - pill_w, by_cur + (brh - pill_h) / 2,
+                        pill_w, pill_h, "Open", true);
+            by_cur += brh;
+        }
+    }
+
     // 4. List content
     int list_y = home_list_y();
     int rh = home_row_height();
@@ -342,7 +406,12 @@ void draw_home_screen()
     {
         const char *empty_msg = "";
         if (g_app.home_tab == TAB_SEARCH)
-            empty_msg = "Tap the search bar above to look up any Wikipedia topic,\nor tap Random to explore an article.";
+        {
+            if (!g_app.search_suggestion.empty() || !g_app.search_exact_title.empty())
+                empty_msg = "No additional full-text matches.\nTap the suggestion above.";
+            else
+                empty_msg = "Tap the search bar above to look up any Wikipedia topic,\nor tap Random to explore an article.";
+        }
         else if (g_app.home_tab == TAB_SAVED)
             empty_msg = "No saved offline articles yet.\nOpen any article and tap Save to keep it offline.";
         else
@@ -427,8 +496,150 @@ void draw_home_screen()
     draw_footer_pagination(g_app.home_page, total_pages, tab_label);
 }
 
-void draw_article_screen()
+struct CitationPopupLayout
 {
+    int x, y, w, h;
+    int hdr_h;
+    int close_x, close_y, close_w, close_h;
+    int body_x, body_y, body_w, body_h;
+    bool has_link;
+    bool has_jump;
+    int link_x, link_y, link_w, link_h;
+    int jump_x, jump_y, jump_w, jump_h;
+    ArticleCitation cit;
+
+    CitationPopupLayout()
+        : x(0), y(0), w(0), h(0), hdr_h(0),
+          close_x(0), close_y(0), close_w(0), close_h(0),
+          body_x(0), body_y(0), body_w(0), body_h(0),
+          has_link(false), has_jump(false),
+          link_x(0), link_y(0), link_w(0), link_h(0),
+          jump_x(0), jump_y(0), jump_w(0), jump_h(0) {}
+};
+
+CitationPopupLayout compute_citation_popup_layout()
+{
+    CitationPopupLayout p;
+
+    std::map<std::string, ArticleCitation>::const_iterator it =
+        g_app.parsed_article.citations.find(g_app.citation_popup_id);
+    if (it != g_app.parsed_article.citations.end())
+    {
+        p.cit = it->second;
+    }
+    else
+    {
+        p.cit.id = g_app.citation_popup_id;
+        p.cit.text = "Footnote text is not available for this citation.";
+    }
+
+    p.has_link = !p.cit.link_title.empty();
+    p.has_jump = (g_app.settings.ref_mode >= 2 &&
+                  g_app.paginated.anchor_to_page.count(p.cit.id) != 0);
+
+    int pad_x = S(26);
+    p.w = std::min(g_app.width - 2 * pad_x, S(960));
+    p.x = (g_app.width - p.w) / 2;
+    p.hdr_h = S(56);
+
+    int inner_pad = S(20);
+    p.body_w = p.w - 2 * inner_pad;
+
+    // Estimate wrapped line count for crisp auto-sizing
+    SetFont(g_app.font_regular, BLACK);
+    int avg_cw = std::max(S(10), StringWidth("abcdef") / 6);
+    int chars_per_line = std::max(24, p.body_w / avg_cw);
+    int est_lines = std::max(2, (int)((p.cit.text.size() + (size_t)chars_per_line - 1) / (size_t)chars_per_line) + 1);
+    int line_h = S(32);
+    int max_body_h = std::max(S(130), (g_app.height * 38) / 100);
+    p.body_h = std::min(max_body_h, std::max(S(92), est_lines * line_h));
+
+    int act_btn_h = S(48);
+    int act_area_h = (p.has_link || p.has_jump) ? (act_btn_h + S(16)) : 0;
+
+    p.h = p.hdr_h + S(16) + p.body_h + S(16) + act_area_h;
+    int max_total_h = g_app.height - g_app.ui.reader_top_bottom() - g_app.ui.reader_bot_h - S(32);
+    if (p.h > max_total_h)
+    {
+        p.body_h = std::max(S(80), p.body_h - (p.h - max_total_h));
+        p.h = max_total_h;
+    }
+
+    p.y = g_app.height - g_app.ui.reader_bot_h - S(16) - p.h;
+    p.close_w = S(104);
+    p.close_h = S(40);
+    p.close_x = p.x + p.w - S(12) - p.close_w;
+    p.close_y = p.y + (p.hdr_h - p.close_h) / 2;
+
+    p.body_x = p.x + inner_pad;
+    p.body_y = p.y + p.hdr_h + S(14);
+
+    if (p.has_link || p.has_jump)
+    {
+        int ay = p.y + p.h - act_btn_h - S(14);
+        int gap = S(12);
+        if (p.has_link && p.has_jump)
+        {
+            int bw = (p.body_w - gap) / 2;
+            p.link_x = p.body_x; p.link_y = ay; p.link_w = bw; p.link_h = act_btn_h;
+            p.jump_x = p.body_x + bw + gap; p.jump_y = ay; p.jump_w = bw; p.jump_h = act_btn_h;
+        }
+        else if (p.has_link)
+        {
+            p.link_x = p.body_x; p.link_y = ay; p.link_w = p.body_w; p.link_h = act_btn_h;
+        }
+        else
+        {
+            p.jump_x = p.body_x; p.jump_y = ay; p.jump_w = p.body_w; p.jump_h = act_btn_h;
+        }
+    }
+    return p;
+}
+
+void draw_citation_popup()
+{
+    CitationPopupLayout p = compute_citation_popup_layout();
+    bool col = g_app.settings.color_mode;
+    int accent = col ? 0x001D4E89 : BLACK;
+    int hdr_bg = col ? 0x00EBF2FA : 0x00EFEFEF;
+
+    // Subtle drop border + clean white card
+    FillArea(p.x - 3, p.y - 3, p.w + 6, p.h + 6, accent);
+    FillArea(p.x, p.y, p.w, p.h, WHITE);
+
+    // Header strip
+    FillArea(p.x, p.y, p.w, p.hdr_h, hdr_bg);
+    FillArea(p.x, p.y + p.hdr_h - 1, p.w, 1, col ? 0x00B8CBE0 : 0x00AAAAAA);
+
+    std::string title = "Reference";
+    if (!g_app.citation_popup_label.empty())
+        title += " " + g_app.citation_popup_label;
+    SetFont(g_app.font_bold, accent);
+    DrawTextRect(p.x + S(18), p.y, p.close_x - p.x - S(26), p.hdr_h,
+                 title.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+
+    draw_button(p.close_x, p.close_y, p.close_w, p.close_h, "Close", false);
+
+    // Citation body text
+    SetFont(g_app.font_regular, BLACK);
+    DrawTextRect(p.body_x, p.body_y, p.body_w, p.body_h,
+                 p.cit.text.c_str(), ALIGN_LEFT | VALIGN_TOP | DOTS);
+
+    // Optional action buttons
+    if (p.has_link)
+    {
+        std::string lbl = "Open: " + (p.cit.link_label.empty() ? p.cit.link_title : p.cit.link_label);
+        draw_button(p.link_x, p.link_y, p.link_w, p.link_h, lbl.c_str(), false);
+    }
+    if (p.has_jump)
+    {
+        draw_button(p.jump_x, p.jump_y, p.jump_w, p.jump_h, "View in References", false);
+    }
+}
+
+int draw_article_screen()
+{
+    int pending_images = 0;
     ClearScreen();
     draw_status_bar();
 
@@ -476,7 +687,8 @@ void draw_article_screen()
         if (p >= (int)g_app.paginated.pages.size()) p = (int)g_app.paginated.pages.size() - 1;
         g_app.article_page = p;
 
-        render_layout_page(g_app.paginated.pages[(size_t)p], g_app.reader_fonts, true, g_app.settings.color_mode);
+        render_layout_page(g_app.paginated.pages[(size_t)p], g_app.reader_fonts,
+                           false, g_app.settings.color_mode, true, &pending_images);
     }
 
     // 3. Reader Bottom Bar
@@ -513,6 +725,11 @@ void draw_article_screen()
     char pbuf[48];
     snprintf(pbuf, sizeof(pbuf), "%d / %d", g_app.article_page + 1, total_p);
     draw_button(nx_lbl, bby, page_lbl_w, bbh, pbuf, false, total_p <= 1);
+
+    if (g_app.citation_popup_open)
+        draw_citation_popup();
+
+    return pending_images;
 }
 
 std::string section_name_for_page(int page_idx)
@@ -649,33 +866,61 @@ void draw_goto_page_screen()
     draw_button(g.pad + aw + g.act_gap, g.act_y, aw, g.act_h, go_lbl, true);
 }
 
-void draw_image_viewer_screen()
+const ibitmap *current_viewer_bitmap()
 {
-    ClearScreen();
-    draw_status_bar();
+    return g_app.viewer_bmp;
+}
 
+void draw_image_viewer_header()
+{
     int top_y = g_app.ui.header_top();
     int hh = g_app.ui.header_h;
     int bh = g_app.ui.hdr_btn_h;
     int by = top_y + (hh - bh) / 2;
+    bool is_anim = (g_app.viewer_gif.is_open() && g_app.viewer_gif.frame_count() > 1);
 
     FillArea(0, top_y, g_app.width, hh, WHITE);
     FillArea(0, top_y + hh - 2, g_app.width, 2, BLACK);
     draw_button(S(18), by, S(116), bh, "< Back", false);
 
-    int zoom_w = S(132);
-    draw_button(g_app.width - S(18) - zoom_w, by, zoom_w, bh,
+    int zoom_w = S(128);
+    int zoom_x = g_app.width - S(18) - zoom_w;
+    draw_button(zoom_x, by, zoom_w, bh,
                 g_app.viewer_zoomed ? "Fit" : "Zoom 2x", g_app.viewer_zoomed);
 
-    char vtitle[64];
-    if (g_app.viewer_src_w > 0 && g_app.viewer_src_h > 0)
+    int right_edge = zoom_x - S(12);
+    if (is_anim)
+    {
+        int play_w = S(108);
+        int play_x = zoom_x - S(10) - play_w;
+        draw_button(play_x, by, play_w, bh,
+                    g_app.viewer_gif_playing ? "Pause" : "Play", !g_app.viewer_gif_playing);
+        right_edge = play_x - S(12);
+    }
+
+    char vtitle[96];
+    if (is_anim)
+    {
+        if (g_app.viewer_src_w > 0 && g_app.viewer_src_h > 0)
+            snprintf(vtitle, sizeof(vtitle), "GIF %d/%d (%dx%d)",
+                     g_app.viewer_gif.current_frame() + 1, g_app.viewer_gif.frame_count(),
+                     g_app.viewer_src_w, g_app.viewer_src_h);
+        else
+            snprintf(vtitle, sizeof(vtitle), "GIF %d/%d",
+                     g_app.viewer_gif.current_frame() + 1, g_app.viewer_gif.frame_count());
+    }
+    else if (g_app.viewer_src_w > 0 && g_app.viewer_src_h > 0)
         snprintf(vtitle, sizeof(vtitle), "Image (%dx%d)", g_app.viewer_src_w, g_app.viewer_src_h);
     else
         snprintf(vtitle, sizeof(vtitle), "Image Viewer");
-    SetFont(g_app.font_title, BLACK);
-    DrawTextRect(S(152), top_y, g_app.width - S(152) - zoom_w - S(36), hh,
-                 vtitle, ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
+    SetFont(g_app.font_title, BLACK);
+    DrawTextRect(S(152), top_y, std::max(S(60), right_edge - S(152)), hh,
+                 vtitle, ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+}
+
+void draw_image_viewer_viewport(int &out_x, int &out_y, int &out_w, int &out_h)
+{
     int cap_h = g_app.viewer_img_caption.empty() ? 0 : S(132);
     int pad = S(16);
     int area_x = pad;
@@ -683,9 +928,15 @@ void draw_image_viewer_screen()
     int area_w = std::max(120, g_app.width - 2 * pad);
     int area_h = std::max(120, g_app.height - g_app.ui.header_bottom() - cap_h - 2 * pad);
 
-    if (g_app.viewer_bmp)
+    FillArea(area_x - 2, area_y - 2, area_w + 4, area_h + 4, WHITE);
+    out_x = area_x - 2;
+    out_y = area_y - 2;
+    out_w = area_w + 4;
+    out_h = area_h + 4;
+
+    const ibitmap *b = current_viewer_bitmap();
+    if (b)
     {
-        const ibitmap *b = g_app.viewer_bmp;
         if (!g_app.viewer_zoomed || (b->width <= area_w && b->height <= area_h))
         {
             int bx = area_x + (area_w - b->width) / 2;
@@ -712,7 +963,18 @@ void draw_image_viewer_screen()
             DrawRect(dx - 1, dy - 1, vis_w + 2, vis_h + 2, BLACK);
         }
     }
+}
 
+void draw_image_viewer_screen()
+{
+    ClearScreen();
+    draw_status_bar();
+    draw_image_viewer_header();
+
+    int vx = 0, vy = 0, vw = 0, vh = 0;
+    draw_image_viewer_viewport(vx, vy, vw, vh);
+
+    int cap_h = g_app.viewer_img_caption.empty() ? 0 : S(132);
     if (cap_h > 0)
     {
         int cy = g_app.height - cap_h;
@@ -892,6 +1154,7 @@ struct SettingsLayout
     int font_x, font_y, font_w;
     int face_x, face_y, face_w;
     int img_x, img_y, img_w;
+    int ref_x, ref_y, ref_w;
     int stat_x, stat_y, stat_w;
     int colm_x, colm_y, colm_w;
     int lang_x, lang_y, lang_w;
@@ -917,12 +1180,12 @@ SettingsLayout compute_settings_layout()
         s.col1_x = s.pad;
         s.col2_x = s.pad + s.col_w + s.col_gap;
         bool tight = (g_app.height < S(900));
-        s.bh = tight ? S(46) : S(52);
-        int lbl_h = S(32);
-        int sec_gap = tight ? S(14) : S(20);
+        s.bh = tight ? S(42) : S(48);
+        int lbl_h = S(28);
+        int sec_gap = tight ? S(10) : S(14);
 
-        // Left column: Font Size, Typeface, Inline Images, Status Bar
-        int ly = top_content + S(18);
+        // Left column: Font Size, Typeface, Inline Images, References, Status Bar
+        int ly = top_content + S(14);
         s.font_x = s.col1_x; s.font_w = s.col_w; s.font_y = ly + lbl_h;
         ly = s.font_y + s.bh + sec_gap;
 
@@ -932,10 +1195,13 @@ SettingsLayout compute_settings_layout()
         s.img_x = s.col1_x; s.img_w = s.col_w; s.img_y = ly + lbl_h;
         ly = s.img_y + s.bh + sec_gap;
 
+        s.ref_x = s.col1_x; s.ref_w = s.col_w; s.ref_y = ly + lbl_h;
+        ly = s.ref_y + s.bh + sec_gap;
+
         s.stat_x = s.col1_x; s.stat_w = s.col_w; s.stat_y = ly + lbl_h;
 
         // Right column: Display Mode, Default Language, Actions
-        int ry = top_content + S(18);
+        int ry = top_content + S(14);
         s.colm_x = s.col2_x; s.colm_w = s.col_w; s.colm_y = ry + lbl_h;
         ry = s.colm_y + s.bh + sec_gap;
 
@@ -945,7 +1211,7 @@ SettingsLayout compute_settings_layout()
         if (s.has_reload)
         {
             s.reload_x = s.col2_x; s.reload_w = s.col_w; s.reload_y = ry + lbl_h;
-            ry = s.reload_y + s.bh + S(14);
+            ry = s.reload_y + s.bh + S(12);
             s.stor_x = s.col2_x; s.stor_w = s.col_w; s.stor_y = ry;
         }
         else
@@ -956,7 +1222,7 @@ SettingsLayout compute_settings_layout()
 
         s.note_x = s.pad;
         s.note_w = g_app.width - 2 * s.pad;
-        s.note_y = std::max(s.stat_y + s.bh, s.stor_y + s.bh) + S(18);
+        s.note_y = std::max(s.stat_y + s.bh, s.stor_y + s.bh) + S(12);
     }
     else
     {
@@ -964,11 +1230,11 @@ SettingsLayout compute_settings_layout()
         s.col_w = g_app.width - 2 * s.pad;
         s.col1_x = s.pad;
         s.col2_x = s.pad;
-        s.bh = S(52);
-        int lbl_h = S(34);
-        int sec_gap = S(18);
+        s.bh = S(48);
+        int lbl_h = S(30);
+        int sec_gap = S(12);
 
-        int y = top_content + S(18);
+        int y = top_content + S(14);
         s.font_x = s.pad; s.font_w = s.col_w; s.font_y = y + lbl_h;
         y = s.font_y + s.bh + sec_gap;
 
@@ -978,6 +1244,9 @@ SettingsLayout compute_settings_layout()
         s.img_x = s.pad; s.img_w = s.col_w; s.img_y = y + lbl_h;
         y = s.img_y + s.bh + sec_gap;
 
+        s.ref_x = s.pad; s.ref_w = s.col_w; s.ref_y = y + lbl_h;
+        y = s.ref_y + s.bh + sec_gap;
+
         s.colm_x = s.pad; s.colm_w = s.col_w; s.colm_y = y + lbl_h;
         y = s.colm_y + s.bh + sec_gap;
 
@@ -985,12 +1254,12 @@ SettingsLayout compute_settings_layout()
         y = s.stat_y + s.bh + sec_gap;
 
         s.lang_x = s.pad; s.lang_w = s.col_w; s.lang_y = y + lbl_h;
-        y = s.lang_y + s.bh + S(38);
+        y = s.lang_y + s.bh + S(26);
 
         if (s.has_reload)
         {
             s.reload_x = s.pad; s.reload_w = s.col_w; s.reload_y = y;
-            y += s.bh + S(12);
+            y += s.bh + S(10);
         }
         else
         {
@@ -998,7 +1267,7 @@ SettingsLayout compute_settings_layout()
         }
 
         s.stor_x = s.pad; s.stor_w = s.col_w; s.stor_y = y;
-        s.note_x = s.pad; s.note_w = s.col_w; s.note_y = s.stor_y + s.bh + S(10);
+        s.note_x = s.pad; s.note_w = s.col_w; s.note_y = s.stor_y + s.bh + S(8);
     }
 
     return s;
@@ -1020,8 +1289,8 @@ void draw_settings_screen()
     DrawTextRect(S(152), top_y, g_app.width - S(180), hh, "Reading & App Settings", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
     SettingsLayout s = compute_settings_layout();
-    int lbl_off = s.landscape ? S(32) : S(34);
-    int lbl_h = S(30);
+    int lbl_off = s.landscape ? S(28) : S(30);
+    int lbl_h = S(28);
 
     // 1. Font Size
     SetFont(g_app.font_bold, BLACK);
@@ -1044,6 +1313,14 @@ void draw_settings_screen()
     int bw2_i = (s.img_w - s.gap) / 2;
     draw_button(s.img_x, s.img_y, bw2_i, s.bh, "Show Images", g_app.settings.show_images);
     draw_button(s.img_x + bw2_i + s.gap, s.img_y, bw2_i, s.bh, "Text Only", !g_app.settings.show_images);
+
+    // 4. References & Footnotes
+    SetFont(g_app.font_bold, BLACK);
+    DrawTextRect(s.ref_x, s.ref_y - lbl_off, s.ref_w, lbl_h, "References & Footnotes", ALIGN_LEFT | VALIGN_MIDDLE);
+    int bw3_r = (s.ref_w - 2 * s.gap) / 3;
+    draw_button(s.ref_x, s.ref_y, bw3_r, s.bh, "Off", g_app.settings.ref_mode == 0);
+    draw_button(s.ref_x + bw3_r + s.gap, s.ref_y, bw3_r, s.bh, "Popups", g_app.settings.ref_mode == 1);
+    draw_button(s.ref_x + 2 * (bw3_r + s.gap), s.ref_y, bw3_r, s.bh, "Full", g_app.settings.ref_mode == 2);
 
     // 4. Display Mode (RGB Color / Grayscale)
     SetFont(g_app.font_bold, BLACK);
@@ -1190,7 +1467,7 @@ void handle_home_tap(int x, int y)
     }
 
     // 3. Tabs / Actions bar
-    if (y < home_list_y())
+    if (y < home_tabs_bottom())
     {
         int pad = S(16);
         int gap = S(10);
@@ -1200,7 +1477,8 @@ void handle_home_tap(int x, int y)
 
         if (idx == 0) // Results
         {
-            if (g_app.search_results.empty() && g_app.home_tab == TAB_SEARCH)
+            if (g_app.search_results.empty() && g_app.search_suggestion.empty() &&
+                g_app.search_exact_title.empty() && g_app.home_tab == TAB_SEARCH)
             {
                 ui_open_search_keyboard();
                 return;
@@ -1236,6 +1514,33 @@ void handle_home_tap(int x, int y)
         return;
     }
 
+    // 3b. Search suggestion / exact-title shortcut banners
+    if (g_app.home_tab == TAB_SEARCH && y < home_list_y())
+    {
+        int rel_y = y - home_tabs_bottom();
+        int brh = home_search_banner_row_h();
+        int slot = rel_y / brh;
+        std::string slang = g_app.search_lang.empty() ? g_app.settings.lang : g_app.search_lang;
+
+        if (!g_app.search_suggestion.empty())
+        {
+            if (slot == 0)
+            {
+                std::string sug = g_app.search_suggestion;
+                perform_search(sug);
+                return;
+            }
+            slot--;
+        }
+        if (!g_app.search_exact_title.empty() && slot == 0)
+        {
+            std::string exact = g_app.search_exact_title;
+            open_article(slang, exact, false, false);
+            return;
+        }
+        return;
+    }
+
     // 4. Footer pagination
     if (y >= g_app.height - fh)
     {
@@ -1255,8 +1560,9 @@ void handle_home_tap(int x, int y)
 
     if (g_app.home_tab == TAB_SEARCH)
     {
+        std::string slang = g_app.search_lang.empty() ? g_app.settings.lang : g_app.search_lang;
         std::string title = g_app.search_results[(size_t)idx].title;
-        open_article(g_app.settings.lang, title, false, false);
+        open_article(slang, title, false, false);
     }
     else if (g_app.home_tab == TAB_SAVED)
     {
@@ -1286,6 +1592,49 @@ void handle_home_tap(int x, int y)
 
 void handle_article_tap(int x, int y)
 {
+    // If the inline Footnote Popup card is open, handle popup buttons or dismiss on tap outside
+    if (g_app.citation_popup_open)
+    {
+        CitationPopupLayout p = compute_citation_popup_layout();
+        auto in_r = [](int px, int py, int rx, int ry, int rw, int rh) {
+            return px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
+        };
+
+        if (in_r(x, y, p.close_x - S(8), p.close_y - S(8), p.close_w + S(16), p.close_h + S(16)))
+        {
+            g_app.citation_popup_open = false;
+            ui_draw_current_screen(false);
+            return;
+        }
+        if (p.has_link && in_r(x, y, p.link_x, p.link_y, p.link_w, p.link_h))
+        {
+            std::string target = p.cit.link_title;
+            g_app.citation_popup_open = false;
+            open_article(g_app.raw_article.lang, target, true, false);
+            return;
+        }
+        if (p.has_jump && in_r(x, y, p.jump_x, p.jump_y, p.jump_w, p.jump_h))
+        {
+            std::map<std::string, int>::const_iterator it =
+                g_app.paginated.anchor_to_page.find(p.cit.id);
+            g_app.citation_popup_open = false;
+            if (it != g_app.paginated.anchor_to_page.end())
+            {
+                g_app.article_page = it->second;
+                storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
+            }
+            ui_draw_current_screen(true);
+            return;
+        }
+        // Tap outside popup card dismisses it cleanly
+        if (!in_r(x, y, p.x, p.y, p.w, p.h))
+        {
+            g_app.citation_popup_open = false;
+            ui_draw_current_screen(false);
+        }
+        return;
+    }
+
     int rtop_end = g_app.ui.reader_top_bottom();
     int rbot = g_app.ui.reader_bot_h;
 
@@ -1401,11 +1750,24 @@ void handle_article_tap(int x, int y)
         return;
     }
 
-    // 3. Reading area: first check wikilink hitboxes, then inline images!
+    // 3. Reading area: first check inline citations, then wikilinks, toggles, and inline images!
     if (g_app.has_article && g_app.article_page >= 0 &&
         g_app.article_page < (int)g_app.paginated.pages.size())
     {
         const LayoutPage &pg = g_app.paginated.pages[(size_t)g_app.article_page];
+        for (size_t i = 0; i < pg.citations.size(); i++)
+        {
+            const PageCitationHitbox &chb = pg.citations[i];
+            if (x >= chb.x && x <= chb.x + chb.w && y >= chb.y && y <= chb.y + chb.h)
+            {
+                g_app.citation_popup_open = true;
+                g_app.citation_popup_id = chb.cite_id;
+                g_app.citation_popup_label = chb.label;
+                ui_draw_current_screen(false);
+                return;
+            }
+        }
+
         for (size_t i = 0; i < pg.links.size(); i++)
         {
             const PageLinkHitbox &hb = pg.links[i];
@@ -1463,7 +1825,9 @@ void handle_image_viewer_tap(int x, int y)
     int hb = g_app.ui.header_bottom();
     if (y < hb)
     {
-        int zoom_w = S(132);
+        int zoom_w = S(128);
+        int zoom_x = g_app.width - S(18) - zoom_w;
+        bool is_anim = (g_app.viewer_gif.is_open() && g_app.viewer_gif.frame_count() > 1);
         if (x < S(160))
         {
             close_image_viewer();
@@ -1471,7 +1835,7 @@ void handle_image_viewer_tap(int x, int y)
             ui_draw_current_screen(true);
             return;
         }
-        if (x >= g_app.width - S(18) - zoom_w)
+        if (x >= zoom_x)
         {
             g_app.viewer_zoomed = !g_app.viewer_zoomed;
             if (!g_app.viewer_zoomed)
@@ -1482,6 +1846,16 @@ void handle_image_viewer_tap(int x, int y)
             rebuild_image_viewer_bitmap();
             ui_draw_current_screen(true);
             return;
+        }
+        if (is_anim)
+        {
+            int play_w = S(108);
+            int play_x = zoom_x - S(10) - play_w;
+            if (x >= play_x && x < zoom_x)
+            {
+                viewer_gif_toggle_play();
+                return;
+            }
         }
         return;
     }
@@ -1750,6 +2124,20 @@ void handle_settings_tap(int x, int y)
         return;
     }
 
+    if (in_rect(x, y, s.ref_x, s.ref_y, s.ref_w, s.bh))
+    {
+        int bw3 = (s.ref_w - 2 * s.gap) / 3;
+        int idx = (x - s.ref_x) / (bw3 + s.gap);
+        if (idx >= 0 && idx <= 2 && g_app.settings.ref_mode != idx)
+        {
+            g_app.settings.ref_mode = idx;
+            storage_save_settings(g_app.settings);
+            reparse_and_repaginate_current_article();
+            ui_draw_current_screen(false);
+        }
+        return;
+    }
+
     if (in_rect(x, y, s.colm_x, s.colm_y, s.colm_w, s.bh))
     {
         int bw2 = (s.colm_w - s.gap) / 2;
@@ -1860,13 +2248,14 @@ void ui_show_status_banner(const std::string &msg)
 
 void ui_draw_current_screen(bool full_refresh)
 {
+    int pending_images = 0;
     switch (g_app.state)
     {
-    case STATE_HOME:      draw_home_screen(); break;
-    case STATE_ARTICLE:   draw_article_screen(); break;
-    case STATE_TOC:       draw_toc_screen(); break;
-    case STATE_LANGS:     draw_langs_screen(); break;
-    case STATE_SETTINGS:  draw_settings_screen(); break;
+    case STATE_HOME:       draw_home_screen(); break;
+    case STATE_ARTICLE:    pending_images = draw_article_screen(); break;
+    case STATE_TOC:        draw_toc_screen(); break;
+    case STATE_LANGS:      draw_langs_screen(); break;
+    case STATE_SETTINGS:   draw_settings_screen(); break;
     case STATE_GOTO_PAGE:  draw_goto_page_screen(); break;
     case STATE_IMAGE_VIEW: draw_image_viewer_screen(); break;
     }
@@ -1879,6 +2268,20 @@ void ui_draw_current_screen(bool full_refresh)
     {
         SoftUpdate();
     }
+
+    // Pass 2: progressively fetch & draw any uncached inline images with localized PartialUpdate
+    if (pending_images > 0 && g_app.state == STATE_ARTICLE &&
+        g_app.has_article && g_app.article_page >= 0 &&
+        g_app.article_page < (int)g_app.paginated.pages.size())
+    {
+        load_and_render_pending_images(g_app.paginated.pages[(size_t)g_app.article_page],
+                                       g_app.reader_fonts, g_app.settings.color_mode);
+        if (g_app.citation_popup_open)
+        {
+            draw_citation_popup();
+            SoftUpdate();
+        }
+    }
 }
 
 void ui_refresh_status_bar_if_changed()
@@ -1890,6 +2293,16 @@ void ui_refresh_status_bar_if_changed()
         draw_status_bar();
         PartialUpdate(0, 0, g_app.width, g_app.ui.status_h);
     }
+}
+
+void ui_refresh_image_viewer_frame()
+{
+    if (g_app.state != STATE_IMAGE_VIEW) return;
+    draw_image_viewer_header();
+    PartialUpdate(0, g_app.ui.header_top(), g_app.width, g_app.ui.header_h);
+    int vx = 0, vy = 0, vw = 0, vh = 0;
+    draw_image_viewer_viewport(vx, vy, vw, vh);
+    PartialUpdate(vx, vy, vw, vh);
 }
 
 void ui_handle_tap(int x, int y)
@@ -1959,6 +2372,12 @@ void ui_handle_prev_key()
 {
     if (g_app.state == STATE_ARTICLE)
     {
+        if (g_app.citation_popup_open)
+        {
+            g_app.citation_popup_open = false;
+            ui_draw_current_screen(false);
+            return;
+        }
         if (g_app.article_page > 0)
         {
             g_app.article_page--;
@@ -2000,12 +2419,22 @@ void ui_handle_prev_key()
             ui_draw_current_screen(false);
         }
     }
+    else if (g_app.state == STATE_IMAGE_VIEW && g_app.viewer_gif.is_open() && g_app.viewer_gif.frame_count() > 1)
+    {
+        viewer_gif_step(-1);
+    }
 }
 
 void ui_handle_next_key()
 {
     if (g_app.state == STATE_ARTICLE)
     {
+        if (g_app.citation_popup_open)
+        {
+            g_app.citation_popup_open = false;
+            ui_draw_current_screen(false);
+            return;
+        }
         if (g_app.article_page + 1 < (int)g_app.paginated.pages.size())
         {
             g_app.article_page++;
@@ -2052,6 +2481,10 @@ void ui_handle_next_key()
             ui_draw_current_screen(false);
         }
     }
+    else if (g_app.state == STATE_IMAGE_VIEW && g_app.viewer_gif.is_open() && g_app.viewer_gif.frame_count() > 1)
+    {
+        viewer_gif_step(1);
+    }
 }
 
 void ui_handle_back_key()
@@ -2077,6 +2510,12 @@ void ui_handle_back_key()
     }
     if (g_app.state == STATE_ARTICLE)
     {
+        if (g_app.citation_popup_open)
+        {
+            g_app.citation_popup_open = false;
+            ui_draw_current_screen(false);
+            return;
+        }
         if (!g_app.back_stack.empty())
         {
             NavEntry cur = {g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page};

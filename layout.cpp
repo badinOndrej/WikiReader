@@ -18,6 +18,7 @@ ifont *open_font_fallback(const char *p1, const char *p2, const char *p3, int si
 
 FontRole style_to_role(int style)
 {
+    if (style & STYLE_CITATION) return FROLE_CITE;
     if (style & STYLE_MATH) return FROLE_MATH;
     if (style & STYLE_MONO) return FROLE_MONO;
     bool b = (style & STYLE_BOLD) != 0;
@@ -34,6 +35,7 @@ struct InlineToken
     FontRole font;
     int color;
     bool is_link;
+    bool is_cite;
     std::string link_title;
     std::string link_anchor;
     bool is_space;
@@ -41,7 +43,9 @@ struct InlineToken
     MathRenderResult math_box;
     int width;
 
-    InlineToken() : font(FROLE_BODY), color(BLACK), is_link(false), is_space(false), is_math(false), width(0) {}
+    InlineToken()
+        : font(FROLE_BODY), color(BLACK), is_link(false), is_cite(false),
+          is_space(false), is_math(false), width(0) {}
 };
 
 int measure_text(const ReaderFonts &fonts, FontRole role, const std::string &s)
@@ -64,9 +68,23 @@ void tokenize_runs(const std::vector<TextRun> &runs, const ReaderFonts &fonts,
     {
         const TextRun &r = runs[i];
         FontRole role = force_role ? forced_role : style_to_role(r.style);
-        bool is_link = ((r.style & STYLE_LINK) != 0) &&
+        bool is_cite = ((r.style & STYLE_CITATION) != 0) && !r.link_anchor.empty();
+        bool is_link = !is_cite && ((r.style & STYLE_LINK) != 0) &&
                        (!r.link_title.empty() || !r.link_anchor.empty());
         int col = is_link ? link_color : base_color;
+
+        if (is_cite)
+        {
+            InlineToken ctok;
+            ctok.text = r.text;
+            ctok.font = FROLE_CITE;
+            ctok.color = color_mode ? 0x002B5C9E : 0x00444444;
+            ctok.is_cite = true;
+            ctok.link_anchor = r.link_anchor;
+            ctok.width = measure_text(fonts, FROLE_CITE, r.text) + 2;
+            out.push_back(ctok);
+            continue;
+        }
 
         // Unified 2D MathML rendering for every inline <math> element!
         if (!r.mathml.empty())
@@ -304,6 +322,37 @@ struct Paginator
                 continue;
             }
 
+            if (first.is_cite)
+            {
+                int cw = measure_text(fonts, FROLE_CITE, first.text);
+                if (cw <= 0) cw = first.width;
+                int cy = text_y - s(3);
+
+                PageTextSeg seg;
+                seg.x = x + 1;
+                seg.y = cy;
+                seg.w = cw;
+                seg.h = lh;
+                seg.font = FROLE_CITE;
+                seg.color = first.color;
+                seg.underline = false;
+                seg.text = first.text;
+                pg.texts.push_back(seg);
+
+                PageCitationHitbox chb;
+                chb.x = x - s(8);
+                chb.y = text_y - s(8);
+                chb.w = cw + s(16);
+                chb.h = lh + s(14);
+                chb.cite_id = first.link_anchor;
+                chb.label = first.text;
+                pg.citations.push_back(chb);
+
+                x += cw + 2;
+                i++;
+                continue;
+            }
+
             std::string merged = first.text;
             int seg_w = first.width;
             size_t j = i + 1;
@@ -311,6 +360,7 @@ struct Paginator
             {
                 const InlineToken &nxt = line_toks[j];
                 if (!nxt.is_math &&
+                    !nxt.is_cite &&
                     nxt.font == first.font &&
                     nxt.color == first.color &&
                     nxt.is_link == first.is_link &&
@@ -583,6 +633,37 @@ struct Paginator
                     continue;
                 }
 
+                if (first.is_cite)
+                {
+                    int cw = measure_text(fonts, FROLE_CITE, first.text);
+                    if (cw <= 0) cw = first.width;
+                    int cy = ly - s(2);
+
+                    PageTextSeg seg;
+                    seg.x = x + 1;
+                    seg.y = cy;
+                    seg.w = cw;
+                    seg.h = lh;
+                    seg.font = FROLE_CITE;
+                    seg.color = first.color;
+                    seg.underline = false;
+                    seg.text = first.text;
+                    pg.texts.push_back(seg);
+
+                    PageCitationHitbox chb;
+                    chb.x = x - s(6);
+                    chb.y = ly - s(6);
+                    chb.w = cw + s(12);
+                    chb.h = lh + s(10);
+                    chb.cite_id = first.link_anchor;
+                    chb.label = first.text;
+                    pg.citations.push_back(chb);
+
+                    x += cw + 2;
+                    i++;
+                    continue;
+                }
+
                 std::string merged = first.text;
                 int seg_w = first.width;
                 size_t j = i + 1;
@@ -590,6 +671,7 @@ struct Paginator
                 {
                     const InlineToken &nxt = lt[j];
                     if (!nxt.is_math &&
+                        !nxt.is_cite &&
                         nxt.font == first.font &&
                         nxt.color == first.color &&
                         nxt.is_link == first.is_link &&
@@ -684,7 +766,7 @@ struct Paginator
 } // namespace
 
 ReaderFonts::ReaderFonts()
-    : body(NULL), bold(NULL), italic(NULL), bold_italic(NULL), mono(NULL), math(NULL),
+    : body(NULL), bold(NULL), italic(NULL), bold_italic(NULL), mono(NULL), math(NULL), cite(NULL),
       title(NULL), h1(NULL), h2(NULL), h3(NULL), caption(NULL),
       body_lh(34), title_lh(50), h1_lh(42), h2_lh(38), h3_lh(34), caption_lh(26)
 {
@@ -699,6 +781,7 @@ ifont *ReaderFonts::get(FontRole r) const
     case FROLE_BOLD_ITALIC: return bold_italic ? bold_italic : (bold ? bold : body);
     case FROLE_MONO: return mono ? mono : body;
     case FROLE_MATH: return math ? math : body;
+    case FROLE_CITE: return cite ? cite : (caption ? caption : body);
     case FROLE_TITLE: return title ? title : (bold ? bold : body);
     case FROLE_H1: return h1 ? h1 : (bold ? bold : body);
     case FROLE_H2: return h2 ? h2 : (bold ? bold : body);
@@ -743,6 +826,7 @@ void open_reader_fonts(ReaderFonts &f, int size_idx, bool use_serif, float ui_sc
     int h3_sz    = sc_font(BODY_SIZES[size_idx] + 1);
     int mono_sz  = sc_font(std::max(16, BODY_SIZES[size_idx] - 3));
     int cap_sz   = sc_font(std::max(16, BODY_SIZES[size_idx] - 5));
+    int cite_sz  = sc_font(std::max(13, (BODY_SIZES[size_idx] * 72) / 100));
 
     const char *reg_p = use_serif ? "LiberationSerif" : "LiberationSans";
     const char *reg_f = use_serif ? "LiberationSerif-Regular" : "LiberationSans-Regular";
@@ -756,6 +840,7 @@ void open_reader_fonts(ReaderFonts &f, int size_idx, bool use_serif, float ui_sc
     f.bold_italic = open_font_fallback(bit_p, bld_p, reg_p, bs);
     f.mono        = open_font_fallback("DejaVuSansMono", "LiberationMono", reg_p, mono_sz);
     f.math        = open_font_fallback("DejaVuSans", "DejaVuSansMono", reg_p, bs);
+    f.cite        = open_font_fallback("LiberationSans", "DejaVuSans", reg_p, cite_sz);
     f.title       = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, title_sz);
     f.h1          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, h1_sz);
     f.h2          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, h2_sz);
@@ -779,6 +864,7 @@ void close_reader_fonts(ReaderFonts &f)
     if (f.bold_italic) CloseFont(f.bold_italic);
     if (f.mono) CloseFont(f.mono);
     if (f.math) CloseFont(f.math);
+    if (f.cite) CloseFont(f.cite);
     if (f.title) CloseFont(f.title);
     if (f.h1) CloseFont(f.h1);
     if (f.h2) CloseFont(f.h2);
@@ -902,6 +988,11 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
 
         if (b.type == BLOCK_LIST_ITEM)
         {
+            if (!b.anchor.empty())
+            {
+                p.ensure_space(fonts.body_lh);
+                p.doc.anchor_to_page[b.anchor] = p.cur_page_idx();
+            }
             int indent = p.s(36) + b.level * p.s(28);
             std::vector<InlineToken> toks;
             tokenize_runs(b.runs, fonts, FROLE_BODY, false, BLACK, link_col, toks,
@@ -1389,9 +1480,35 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
         out_doc.pages.push_back(LayoutPage());
 }
 
-void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
-                        bool allow_image_network, bool color_mode)
+namespace
 {
+void draw_image_slot_result(const PageImageSlot &slot, ibitmap *bmp, const ReaderFonts &fonts)
+{
+    FillArea(slot.x, slot.y, slot.w, slot.h, WHITE);
+    if (bmp)
+    {
+        int bx = slot.x + (slot.w - bmp->width) / 2;
+        int by = slot.y + (slot.h - bmp->height) / 2;
+        DrawBitmap(bx, by, bmp);
+        DrawRect(bx - 1, by - 1, bmp->width + 2, bmp->height + 2, 0x00888888);
+    }
+    else
+    {
+        FillArea(slot.x, slot.y, slot.w, slot.h, 0x00F4F4F4);
+        DrawRect(slot.x, slot.y, slot.w, slot.h, 0x00AAAAAA);
+        SetFont(fonts.get(FROLE_CAPTION), 0x00555555);
+        DrawTextRect(slot.x + 12, slot.y, slot.w - 24, slot.h,
+                     "[Image unavailable]", ALIGN_CENTER | VALIGN_MIDDLE);
+    }
+}
+} // namespace
+
+void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
+                        bool allow_image_network, bool color_mode,
+                        bool defer_uncached, int *out_pending_count)
+{
+    if (out_pending_count) *out_pending_count = 0;
+
     // 1. Background rules / fills / dividers
     for (size_t i = 0; i < page.rules.size(); i++)
     {
@@ -1399,27 +1516,46 @@ void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
         FillArea(r.x, r.y, r.w, r.h, r.color);
     }
 
-    // 2. Images
+    // 2. Images (cached images draw immediately; uncached ones can show a crisp loading placeholder)
+    int total_pending = 0;
+    if (defer_uncached)
+    {
+        for (size_t i = 0; i < page.images.size(); i++)
+            if (!image_is_cached_locally(page.images[i].url))
+                total_pending++;
+    }
+
+    int pending_idx = 0;
     for (size_t i = 0; i < page.images.size(); i++)
     {
         const PageImageSlot &slot = page.images[i];
+        if (defer_uncached && !image_is_cached_locally(slot.url))
+        {
+            pending_idx++;
+            if (out_pending_count) (*out_pending_count)++;
+
+            int bg = color_mode ? 0x00F2F6FB : 0x00F4F4F4;
+            int bd = color_mode ? 0x009BB4CE : 0x00999999;
+            int fg = color_mode ? 0x002B5C9E : 0x00444444;
+            FillArea(slot.x, slot.y, slot.w, slot.h, bg);
+            DrawRect(slot.x, slot.y, slot.w, slot.h, bd);
+            DrawRect(slot.x + 1, slot.y + 1, slot.w - 2, slot.h - 2, bd);
+
+            char msg[64];
+            if (total_pending > 1)
+                snprintf(msg, sizeof(msg), "Loading image %d / %d...", pending_idx, total_pending);
+            else
+                snprintf(msg, sizeof(msg), "Loading image...");
+
+            SetFont(fonts.get(FROLE_CAPTION), fg);
+            DrawTextRect(slot.x + 12, slot.y, slot.w - 24, slot.h,
+                         msg, ALIGN_CENTER | VALIGN_MIDDLE);
+            continue;
+        }
+
         ibitmap *bmp = image_memcache_get_or_load(slot.url, slot.w - 8, slot.h - 8,
                                                   allow_image_network, color_mode);
-        if (bmp)
-        {
-            int bx = slot.x + (slot.w - bmp->width) / 2;
-            int by = slot.y + (slot.h - bmp->height) / 2;
-            DrawBitmap(bx, by, bmp);
-            DrawRect(bx - 1, by - 1, bmp->width + 2, bmp->height + 2, 0x00888888);
-        }
-        else
-        {
-            FillArea(slot.x, slot.y, slot.w, slot.h, 0x00F4F4F4);
-            DrawRect(slot.x, slot.y, slot.w, slot.h, 0x00AAAAAA);
-            SetFont(fonts.get(FROLE_CAPTION), 0x00555555);
-            DrawTextRect(slot.x + 12, slot.y, slot.w - 24, slot.h,
-                         "[Image unavailable]", ALIGN_CENTER | VALIGN_MIDDLE);
-        }
+        draw_image_slot_result(slot, bmp, fonts);
     }
 
     // 3. Text segments + subtle underlines for wikilinks
@@ -1464,5 +1600,21 @@ void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
         if (!t.font || t.text.empty()) continue;
         SetFont(t.font, t.color);
         DrawString(t.x, t.y, t.text.c_str());
+    }
+}
+
+void load_and_render_pending_images(const LayoutPage &page, const ReaderFonts &fonts,
+                                    bool color_mode)
+{
+    for (size_t i = 0; i < page.images.size(); i++)
+    {
+        const PageImageSlot &slot = page.images[i];
+        if (image_is_cached_locally(slot.url))
+            continue;
+
+        ibitmap *bmp = image_memcache_get_or_load(slot.url, slot.w - 8, slot.h - 8,
+                                                  true, color_mode);
+        draw_image_slot_result(slot, bmp, fonts);
+        PartialUpdate(slot.x - 2, slot.y - 2, slot.w + 4, slot.h + 4);
     }
 }

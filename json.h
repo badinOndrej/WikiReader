@@ -56,6 +56,15 @@ struct JsonValue
         if (v->is_string()) return atoi(v->str_val.c_str());
         return def;
     }
+
+    bool get_bool(const std::string &key, bool def = false) const
+    {
+        const JsonValue *v = get(key);
+        if (!v) return def;
+        if (v->is_bool()) return v->bool_val;
+        if (v->is_number()) return v->num_val != 0.0;
+        return def;
+    }
 };
 
 bool json_parse(const std::string &input, JsonValue &out, std::string *err_out = NULL);

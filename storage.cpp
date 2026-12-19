@@ -185,6 +185,9 @@ void storage_load_settings(AppSettings &out)
         out.color_mode = (cm != "0");
     }
     out.show_status_bar = (get_setting("show_status_bar", "1") != "0");
+    out.ref_mode = atoi(get_setting("ref_mode", "1").c_str());
+    if (out.ref_mode < 0) out.ref_mode = 0;
+    if (out.ref_mode > 2) out.ref_mode = 2;
 }
 
 void storage_save_settings(const AppSettings &s)
@@ -198,6 +201,8 @@ void storage_save_settings(const AppSettings &s)
     set_setting("show_images", s.show_images ? "1" : "0");
     set_setting("color_mode", s.color_mode ? "1" : "0");
     set_setting("show_status_bar", s.show_status_bar ? "1" : "0");
+    snprintf(buf, sizeof(buf), "%d", s.ref_mode);
+    set_setting("ref_mode", buf);
 }
 
 bool storage_get_article(const std::string &lang, const std::string &title,

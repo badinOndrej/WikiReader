@@ -49,7 +49,7 @@ bool has_any_skip_class(const std::string &cls)
         "sistersitebox", "noprint", "nomobile", "metadata",
         "ambox", "tmbox", "ombox", "cmbox", "fmbox", "mbox-small",
         "toc", "mw-empty-elt", "catlinks", "mw-jump-link", "mw-indicators",
-        "mw-cite-backlink", "magnify", "shortdescription", "authority-control",
+        "mw-cite-backlink", "Z3988", "magnify", "shortdescription", "authority-control",
         "portalbox", "side-box", "barbox", "mw-kartographer-map",
         "reference-accessdate", "mw-ext-cite-error", "stub"
     };
@@ -858,10 +858,13 @@ struct ParseCtx
 {
     std::vector<DocBlock> blocks;
     std::vector<CollapsibleGroup> groups;
+    std::map<std::string, ArticleCitation> citations;
     std::set<std::string> seen_images;
+    std::set<std::string> seen_cite_ids;
     int next_group_id;
+    int ref_mode; // 0=Off, 1=Popups, 2=Full
 
-    ParseCtx() : next_group_id(1) {}
+    explicit ParseCtx(int rm = 1) : next_group_id(1), ref_mode(rm) {}
 
     void append_run(std::vector<TextRun> &runs, const std::string &txt, int style,
                     const std::string &link_title, const std::string &link_anchor)
@@ -869,6 +872,8 @@ struct ParseCtx
         if (txt.empty()) return;
         if (!runs.empty() &&
             runs.back().mathml.empty() &&
+            (style & STYLE_CITATION) == 0 &&
+            (runs.back().style & STYLE_CITATION) == 0 &&
             runs.back().style == style &&
             runs.back().link_title == link_title &&
             runs.back().link_anchor == link_anchor)
@@ -1114,10 +1119,55 @@ struct ParseCtx
             if (has_class(cls, "mwe-math-mathml-a11y"))
                 continue;
 
-            // Skip citation superscripts like [1], [2], [citation needed]
-            if (tag == "sup" && (has_class(cls, "reference") || has_class(cls, "noprint") ||
-                                 has_class(cls, "Inline-Template")))
+            // Citation superscripts like [1], [2] vs maintenance tags like [citation needed]
+            if (tag == "sup" && (has_class(cls, "noprint") || has_class(cls, "Inline-Template")))
                 continue;
+
+            if (tag == "sup" && has_class(cls, "reference"))
+            {
+                if (ref_mode <= 0)
+                    continue;
+
+                // Locate <a href="#cite_note-..."> inside <sup class="reference">
+                std::string cite_anchor;
+                std::string label;
+                for (xmlNode *a = cur->children; a != NULL; a = a->next)
+                {
+                    if (a->type == XML_ELEMENT_NODE && to_lower_ascii((const char *)a->name) == "a")
+                    {
+                        std::string href = get_attr(a, "href");
+                        if (!href.empty() && href[0] == '#')
+                            cite_anchor = url_decode(href.substr(1));
+                        xmlChar *at = xmlNodeGetContent(a);
+                        if (at)
+                        {
+                            label = trim_whitespace(collapse_whitespace((const char *)at));
+                            xmlFree(at);
+                        }
+                        break;
+                    }
+                }
+                if (label.empty())
+                {
+                    xmlChar *st = xmlNodeGetContent(cur);
+                    if (st)
+                    {
+                        label = trim_whitespace(collapse_whitespace((const char *)st));
+                        xmlFree(st);
+                    }
+                }
+                if (!label.empty() && !cite_anchor.empty())
+                {
+                    if (label[0] != '[')
+                        label = "[" + label + "]";
+                    TextRun cr;
+                    cr.text = label;
+                    cr.style = STYLE_CITATION;
+                    cr.link_anchor = cite_anchor;
+                    runs.push_back(cr);
+                }
+                continue;
+            }
 
             // Convert simple HTML <sup> / <sub> (e.g. mc<sup>2</sup>, H<sub>2</sub>O) to crisp Unicode
             if ((tag == "sup" || tag == "sub") && link_title.empty())
@@ -1588,6 +1638,93 @@ struct ParseCtx
         }
     }
 
+    void harvest_reference_items(xmlNode *node, std::vector<DocBlock> &ref_blocks, int &ref_num)
+    {
+        for (xmlNode *cur = node; cur != NULL; cur = cur->next)
+        {
+            if (cur->type != XML_ELEMENT_NODE) continue;
+            std::string tag = to_lower_ascii((const char *)cur->name);
+            if (tag == "li")
+            {
+                std::string id = get_attr(cur, "id");
+                std::string dec_id = url_decode(id);
+                std::string key = !dec_id.empty() ? dec_id : id;
+
+                std::vector<TextRun> runs;
+                extract_inline(cur->children, runs, STYLE_REGULAR, "", "");
+                normalize_runs(runs);
+                std::string plain = runs_to_plain(runs);
+                if (plain.empty()) continue;
+
+                // Record citation in article map (always, so inline popups work in Popups & Full modes)
+                if (!key.empty())
+                {
+                    ArticleCitation cit;
+                    cit.id = key;
+                    cit.text = plain;
+                    for (size_t r = 0; r < runs.size(); r++)
+                    {
+                        if (!runs[r].link_title.empty())
+                        {
+                            cit.link_title = runs[r].link_title;
+                            cit.link_label = trim_whitespace(runs[r].text);
+                            break;
+                        }
+                    }
+                    citations[key] = cit;
+                    if (!id.empty() && id != key)
+                        citations[id] = cit;
+                }
+
+                if (ref_mode >= 2 && ref_num <= 120 && (key.empty() || !seen_cite_ids.count(key)))
+                {
+                    if (!key.empty()) seen_cite_ids.insert(key);
+                    DocBlock b;
+                    b.type = BLOCK_LIST_ITEM;
+                    b.level = 0;
+                    b.anchor = key;
+                    char num[16];
+                    snprintf(num, sizeof(num), "%d. ", ref_num);
+                    b.bullet = num;
+                    b.runs.swap(runs);
+                    ref_blocks.push_back(b);
+                    ref_num++;
+                }
+                continue;
+            }
+            if (cur->children)
+                harvest_reference_items(cur->children, ref_blocks, ref_num);
+        }
+    }
+
+    void handle_references_container(xmlNode *cur)
+    {
+        std::vector<DocBlock> ref_blocks;
+        int ref_num = 1;
+        harvest_reference_items(cur->children, ref_blocks, ref_num);
+
+        if (ref_mode >= 2)
+        {
+            for (size_t i = 0; i < ref_blocks.size(); i++)
+                blocks.push_back(ref_blocks[i]);
+        }
+        else if (ref_mode == 1)
+        {
+            DocBlock b;
+            b.type = BLOCK_NOTE;
+            append_run(b.runs, "[Tap inline citations [1] for footnotes — full list available in Settings]",
+                       STYLE_ITALIC, "", "");
+            blocks.push_back(b);
+        }
+        else
+        {
+            DocBlock b;
+            b.type = BLOCK_NOTE;
+            append_run(b.runs, "[References hidden — enable in Settings]", STYLE_ITALIC, "", "");
+            blocks.push_back(b);
+        }
+    }
+
     void walk_blocks(xmlNode *node)
     {
         for (xmlNode *cur = node; cur != NULL; cur = cur->next)
@@ -1605,14 +1742,12 @@ struct ParseCtx
             if (has_any_skip_class(cls))
                 continue;
 
-            // Skip huge reflists cleanly (keep a short note or skip clutter)
+            // References / footnotes container: always harvest citation map for popups;
+            // render full list only when ref_mode == 2 (Full)
             if (has_class(cls, "reflist") || has_class(cls, "mw-references-wrap") ||
-                has_class(cls, "refbegin"))
+                has_class(cls, "refbegin") || (tag == "ol" && has_class(cls, "references")))
             {
-                DocBlock b;
-                b.type = BLOCK_NOTE;
-                append_run(b.runs, "[References omitted for e-ink readability]", STYLE_ITALIC, "", "");
-                blocks.push_back(b);
+                handle_references_container(cur);
                 continue;
             }
 
@@ -1862,7 +1997,7 @@ std::string format_latex_math(const std::string &latex)
     return format_latex_impl(latex, 0);
 }
 
-void parse_wikipedia_article(const WikiArticleRaw &raw, ParsedArticle &out)
+void parse_wikipedia_article(const WikiArticleRaw &raw, ParsedArticle &out, int ref_mode)
 {
     out = ParsedArticle();
     out.lang = raw.lang;
@@ -1881,11 +2016,12 @@ void parse_wikipedia_article(const WikiArticleRaw &raw, ParsedArticle &out)
         return;
 
     xmlNode *root = xmlDocGetRootElement(doc);
-    ParseCtx ctx;
+    ParseCtx ctx(ref_mode);
     if (root)
         ctx.walk_blocks(root);
 
     xmlFreeDoc(doc);
     out.blocks.swap(ctx.blocks);
     out.groups.swap(ctx.groups);
+    out.citations.swap(ctx.citations);
 }

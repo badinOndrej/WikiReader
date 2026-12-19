@@ -6,6 +6,7 @@
 void ui_show_status_banner(const std::string &msg);
 void ui_draw_current_screen(bool full_refresh);
 void ui_refresh_status_bar_if_changed();
+void ui_refresh_image_viewer_frame();
 
 void ui_handle_tap(int x, int y);
 void ui_handle_long_press(int x, int y);

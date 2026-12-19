@@ -146,22 +146,9 @@ bool wiki_ensure_network(std::string *err_out)
 #endif
 }
 
-bool wiki_search(const std::string &lang, const std::string &query,
-                 std::vector<WikiSearchResult> &out_results, std::string *err_out)
+bool parse_wiki_search_json(const std::string &body, WikiSearchResponse &out, std::string *err_out)
 {
-    out_results.clear();
-    std::string clean_q = trim_whitespace(query);
-    if (clean_q.empty())
-        return true;
-
-    std::string lc = sanitize_lang_code(lang);
-    std::string url = "https://" + lc + ".wikipedia.org/w/api.php"
-                      "?action=query&list=search&srsearch=" + url_encode(clean_q) +
-                      "&srlimit=20&srprop=snippet&format=json&formatversion=2&utf8=1";
-
-    std::string body;
-    if (!http_get_string(url, body, err_out))
-        return false;
+    out = WikiSearchResponse();
 
     JsonValue root;
     std::string jerr;
@@ -172,20 +159,74 @@ bool wiki_search(const std::string &lang, const std::string &query,
     }
 
     const JsonValue *qobj = root.get("query");
-    const JsonValue *sarr = qobj ? qobj->get("search") : NULL;
-    if (!sarr || !sarr->is_array())
+    if (!qobj || !qobj->is_object())
         return true;
 
-    for (size_t i = 0; i < sarr->arr_val.size(); i++)
+    // 1. "Did you mean..." suggestion from query.searchinfo.suggestion
+    const JsonValue *sinfo = qobj->get("searchinfo");
+    if (sinfo && sinfo->is_object())
     {
-        const JsonValue &item = sarr->arr_val[i];
-        WikiSearchResult r;
-        r.title = item.get_string("title");
-        r.snippet = strip_html_tags(item.get_string("snippet"));
-        if (!r.title.empty())
-            out_results.push_back(r);
+        out.suggestion = trim_whitespace(strip_html_tags(sinfo->get_string("suggestion")));
     }
+
+    // 2. Exact title / redirect target shortcut from query.pages[0]
+    const JsonValue *pages = qobj->get("pages");
+    if (pages && pages->is_array() && !pages->arr_val.empty())
+    {
+        const JsonValue &p0 = pages->arr_val[0];
+        bool missing = p0.get_bool("missing", false);
+        bool invalid = p0.get_bool("invalid", false);
+        int ns = p0.get_int("ns", 0);
+        std::string ptitle = trim_whitespace(p0.get_string("title"));
+        if (!missing && !invalid && ns == 0 && !ptitle.empty())
+        {
+            out.exact_title = ptitle;
+        }
+    }
+
+    // 3. Full-text search hits
+    const JsonValue *sarr = qobj->get("search");
+    if (sarr && sarr->is_array())
+    {
+        for (size_t i = 0; i < sarr->arr_val.size(); i++)
+        {
+            const JsonValue &item = sarr->arr_val[i];
+            WikiSearchResult r;
+            r.title = item.get_string("title");
+            r.snippet = strip_html_tags(item.get_string("snippet"));
+            if (!r.title.empty())
+                out.results.push_back(r);
+        }
+    }
+
     return true;
+}
+
+bool wiki_search(const std::string &lang, const std::string &query,
+                 WikiSearchResponse &out, std::string *err_out)
+{
+    out = WikiSearchResponse();
+    std::string clean_q = trim_whitespace(query);
+    if (clean_q.empty())
+        return true;
+
+    std::string lc = sanitize_lang_code(lang);
+    std::string url = "https://" + lc + ".wikipedia.org/w/api.php"
+                      "?action=query&list=search&srsearch=" + url_encode(clean_q) +
+                      "&srlimit=20&srprop=snippet&srinfo=totalhits|suggestion";
+
+    // Also resolve exact page title / redirect in the same request when query is a valid single title
+    if (clean_q.find('|') == std::string::npos && clean_q.size() <= 180)
+    {
+        url += "&titles=" + url_encode(clean_q) + "&redirects=1";
+    }
+    url += "&format=json&formatversion=2&utf8=1";
+
+    std::string body;
+    if (!http_get_string(url, body, err_out))
+        return false;
+
+    return parse_wiki_search_json(body, out, err_out);
 }
 
 bool wiki_random_title(const std::string &lang, std::string &out_title, std::string *err_out)
@@ -410,7 +451,8 @@ std::string derive_wikimedia_original_url(const std::string &u)
     size_t n = low.size();
     bool ok_ext = (n > 4 && low.compare(n - 4, 4, ".jpg") == 0) ||
                   (n > 5 && low.compare(n - 5, 5, ".jpeg") == 0) ||
-                  (n > 4 && low.compare(n - 4, 4, ".png") == 0);
+                  (n > 4 && low.compare(n - 4, 4, ".png") == 0) ||
+                  (n > 4 && low.compare(n - 4, 4, ".gif") == 0);
     return ok_ext ? orig : "";
 }
 } // namespace
@@ -459,12 +501,20 @@ std::vector<std::string> wiki_hires_image_candidates(const std::string &url)
         out.push_back(cand);
     };
 
+    std::string orig = derive_wikimedia_original_url(u);
+    bool orig_is_gif = (orig.size() > 4 &&
+                        to_lower_ascii(orig.substr(orig.size() - 4)) == ".gif");
+
+    // For GIFs, prefer the original file first so animated GIFs keep all frames
+    // (even when the inline thumbnail was a static .gif.png preview)
+    if (orig_is_gif)
+        push_unique(orig);
+
     // Try Wikimedia standard high-res steps first, then original raster file if smaller than 960px
     if (cur_w < 1280) push_unique(rewrite_wikimedia_thumb_width(u, 1280));
     if (cur_w < 960)  push_unique(rewrite_wikimedia_thumb_width(u, 960));
 
-    std::string orig = derive_wikimedia_original_url(u);
-    if (!orig.empty()) push_unique(orig);
+    if (!orig_is_gif && !orig.empty()) push_unique(orig);
 
     if (cur_w < 500)  push_unique(rewrite_wikimedia_thumb_width(u, 500));
     return out;

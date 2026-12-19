@@ -2,6 +2,7 @@
 #define WIKI_READER_APP_H
 
 #include "html_parser.h"
+#include "image_loader.h"
 #include "inkview.h"
 #include "layout.h"
 #include "storage.h"
@@ -98,6 +99,9 @@ struct AppContext
     HomeTab home_tab;
     int home_page;
     std::string last_search_query;
+    std::string search_lang;
+    std::string search_suggestion;
+    std::string search_exact_title;
     std::vector<WikiSearchResult> search_results;
     std::vector<SavedArticleMeta> saved_list;
     std::vector<HistoryItem> history_list;
@@ -112,6 +116,11 @@ struct AppContext
     bool article_from_cache_only;
     int partial_flip_count;
     std::set<int> expanded_groups;
+
+    // Inline footnote popup overlay state (rendered over STATE_ARTICLE)
+    bool citation_popup_open;
+    std::string citation_popup_id;
+    std::string citation_popup_label;
 
     // Navigation history (Back / Forward)
     std::vector<NavEntry> back_stack;
@@ -129,6 +138,8 @@ struct AppContext
     std::string viewer_img_caption;
     std::vector<uint8_t> viewer_img_bytes;
     ibitmap *viewer_bmp;
+    GifPlayer viewer_gif;
+    bool viewer_gif_playing;
     int viewer_src_w;
     int viewer_src_h;
     bool viewer_zoomed;
@@ -148,6 +159,7 @@ void shutdown_app();
 int main_handler(int event_type, int param_one, int param_two);
 
 void reload_reader_fonts_and_repaginate();
+void reparse_and_repaginate_current_article();
 void toggle_collapsible_group(int group_id);
 void handle_orientation_change(int new_orientation);
 void open_article(const std::string &lang, const std::string &title,
@@ -157,7 +169,10 @@ void perform_search(const std::string &query);
 void open_random_article();
 void toggle_save_current_article();
 void open_image_viewer(const std::string &url, const std::string &caption);
+void close_image_viewer();
 void rebuild_image_viewer_bitmap();
+void viewer_gif_toggle_play();
+void viewer_gif_step(int delta);
 void close_image_viewer();
 void refresh_home_lists();
 

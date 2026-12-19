@@ -11,6 +11,13 @@ struct WikiSearchResult
     std::string snippet;
 };
 
+struct WikiSearchResponse
+{
+    std::vector<WikiSearchResult> results;
+    std::string suggestion;  // query.searchinfo.suggestion ("Did you mean...")
+    std::string exact_title; // Resolved exact article title if query matches an existing page/redirect
+};
+
 struct WikiSection
 {
     int level;          // 1 = h2, 2 = h3, 3 = h4...
@@ -41,8 +48,10 @@ void wiki_api_cleanup();
 
 bool wiki_ensure_network(std::string *err_out);
 
+bool parse_wiki_search_json(const std::string &body, WikiSearchResponse &out, std::string *err_out);
+
 bool wiki_search(const std::string &lang, const std::string &query,
-                 std::vector<WikiSearchResult> &out_results, std::string *err_out);
+                 WikiSearchResponse &out, std::string *err_out);
 
 bool wiki_random_title(const std::string &lang, std::string &out_title, std::string *err_out);
 

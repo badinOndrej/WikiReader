@@ -18,6 +18,7 @@ enum FontRole
     FROLE_BOLD_ITALIC,
     FROLE_MONO,
     FROLE_MATH,
+    FROLE_CITE,
     FROLE_TITLE,
     FROLE_H1,
     FROLE_H2,
@@ -33,6 +34,7 @@ struct ReaderFonts
     ifont *bold_italic;
     ifont *mono;
     ifont *math;
+    ifont *cite;
     ifont *title;
     ifont *h1;
     ifont *h2;
@@ -102,6 +104,16 @@ struct PageToggleHitbox
     int group_id;
 };
 
+struct PageCitationHitbox
+{
+    int x;
+    int y;
+    int w;
+    int h;
+    std::string cite_id;
+    std::string label;
+};
+
 struct LayoutPage
 {
     std::vector<PageRule> rules;
@@ -111,6 +123,7 @@ struct LayoutPage
     std::vector<PageImageSlot> images;
     std::vector<PageLinkHitbox> links;
     std::vector<PageToggleHitbox> toggles;
+    std::vector<PageCitationHitbox> citations;
 };
 
 struct PaginatedDoc
@@ -128,6 +141,10 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                       const std::set<int> &expanded_groups, PaginatedDoc &out_doc);
 
 void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
-                        bool allow_image_network, bool color_mode);
+                        bool allow_image_network, bool color_mode,
+                        bool defer_uncached = false, int *out_pending_count = NULL);
+
+void load_and_render_pending_images(const LayoutPage &page, const ReaderFonts &fonts,
+                                    bool color_mode);
 
 #endif // WIKI_READER_LAYOUT_H

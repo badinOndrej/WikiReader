@@ -52,6 +52,62 @@ void status_bar_timer_cb()
     ui_refresh_status_bar_if_changed();
     SetWeakTimer("wiki_status_tick", status_bar_timer_cb, 30000);
 }
+
+void gif_anim_timer_cb();
+
+void compute_viewer_target_size(int &target_w, int &target_h, double &max_up)
+{
+    int cap_h = g_app.viewer_img_caption.empty() ? 0 : g_app.ui.sc(132);
+    int pad = g_app.ui.sc(16);
+    int area_w = std::max(120, g_app.width - 2 * pad);
+    int area_h = std::max(120, g_app.height - g_app.ui.header_bottom() - cap_h - 2 * pad);
+    target_w = g_app.viewer_zoomed ? (area_w * 2) : area_w;
+    target_h = g_app.viewer_zoomed ? (area_h * 2) : area_h;
+    max_up = g_app.viewer_zoomed ? 8.0 : 4.0;
+}
+
+void render_viewer_gif_current_frame()
+{
+    if (g_app.viewer_bmp)
+    {
+        free(g_app.viewer_bmp);
+        g_app.viewer_bmp = NULL;
+    }
+    if (!g_app.viewer_gif.is_open()) return;
+    int tw = 0, th = 0;
+    double max_up = 4.0;
+    compute_viewer_target_size(tw, th, max_up);
+    g_app.viewer_bmp = g_app.viewer_gif.render_current(tw, th, g_app.settings.color_mode, max_up);
+}
+
+void schedule_gif_anim_timer()
+{
+    ClearTimer(gif_anim_timer_cb);
+    if (g_app.state != STATE_IMAGE_VIEW || !g_app.viewer_gif_playing ||
+        !g_app.viewer_gif.is_open() || g_app.viewer_gif.frame_count() <= 1)
+        return;
+    int delay = g_app.viewer_gif.current_delay_ms();
+#ifdef WIKI_SIMULATOR
+    if (delay < 50) delay = 50;
+#else
+    if (delay < 180) delay = 180;
+#endif
+    if (delay > 5000) delay = 5000;
+    SetWeakTimer("wiki_gif_anim", gif_anim_timer_cb, delay);
+}
+
+void gif_anim_timer_cb()
+{
+    if (g_app.state != STATE_IMAGE_VIEW || !g_app.viewer_gif_playing ||
+        !g_app.viewer_gif.is_open() || g_app.viewer_gif.frame_count() <= 1)
+        return;
+    if (g_app.viewer_gif.next_frame())
+    {
+        render_viewer_gif_current_frame();
+        ui_refresh_image_viewer_frame();
+    }
+    schedule_gif_anim_timer();
+}
 } // namespace
 
 AppContext::AppContext()
@@ -61,8 +117,10 @@ AppContext::AppContext()
       home_tab(TAB_SAVED), home_page(0),
       has_article(false), article_page(0), article_saved(false),
       article_from_cache_only(false), partial_flip_count(0),
+      citation_popup_open(false),
       toc_page(0), langs_page(0), goto_target_page(0), langs_for_article(false),
-      viewer_bmp(NULL), viewer_src_w(0), viewer_src_h(0),
+      viewer_bmp(NULL), viewer_gif_playing(true),
+      viewer_src_w(0), viewer_src_h(0),
       viewer_zoomed(false), viewer_pan_x(0.5), viewer_pan_y(0.5)
 {
     memset(kbd_buf, 0, sizeof(kbd_buf));
@@ -161,6 +219,7 @@ void handle_orientation_change(int new_orientation)
 void toggle_collapsible_group(int group_id)
 {
     if (!g_app.has_article || group_id <= 0) return;
+    g_app.citation_popup_open = false;
 
     if (g_app.expanded_groups.count(group_id))
         g_app.expanded_groups.erase(group_id);
@@ -189,6 +248,7 @@ void toggle_collapsible_group(int group_id)
 
 void reload_reader_fonts_and_repaginate()
 {
+    g_app.citation_popup_open = false;
     double progress = 0.0;
     if (g_app.has_article && g_app.paginated.pages.size() > 1)
         progress = (double)g_app.article_page / (double)(g_app.paginated.pages.size() - 1);
@@ -215,6 +275,15 @@ void reload_reader_fonts_and_repaginate()
         if (g_app.article_page < 0) g_app.article_page = 0;
         if (g_app.article_page > max_p) g_app.article_page = max_p;
     }
+}
+
+void reparse_and_repaginate_current_article()
+{
+    g_app.citation_popup_open = false;
+    if (!g_app.has_article) return;
+    g_app.expanded_groups.clear();
+    parse_wikipedia_article(g_app.raw_article, g_app.parsed_article, g_app.settings.ref_mode);
+    reload_reader_fonts_and_repaginate();
 }
 
 void open_article(const std::string &lang, const std::string &title,
@@ -284,13 +353,14 @@ void open_article(const std::string &lang, const std::string &title,
 
     image_memcache_clear();
     g_app.expanded_groups.clear();
+    g_app.citation_popup_open = false;
 
     g_app.raw_article = raw;
     g_app.article_saved = is_saved;
     g_app.article_from_cache_only = loaded_from_cache;
     g_app.has_article = true;
 
-    parse_wikipedia_article(g_app.raw_article, g_app.parsed_article);
+    parse_wikipedia_article(g_app.raw_article, g_app.parsed_article, g_app.settings.ref_mode);
     build_sorted_langlinks();
 
     int ax = g_app.ui.reader_margin_x;
@@ -451,9 +521,9 @@ void perform_search(const std::string &query)
     g_app.last_search_query = q;
     ui_show_status_banner("Searching \"" + q + "\" (" + to_upper_ascii(g_app.settings.lang) + ")...");
 
-    std::vector<WikiSearchResult> results;
+    WikiSearchResponse resp;
     std::string err;
-    if (!wiki_search(g_app.settings.lang, q, results, &err))
+    if (!wiki_search(g_app.settings.lang, q, resp, &err))
     {
         g_app.state = STATE_HOME;
         ui_draw_current_screen(true);
@@ -462,13 +532,18 @@ void perform_search(const std::string &query)
         return;
     }
 
-    g_app.search_results.swap(results);
+    g_app.search_lang = g_app.settings.lang;
+    g_app.search_results.swap(resp.results);
+    g_app.search_suggestion = resp.suggestion;
+    g_app.search_exact_title = resp.exact_title;
     g_app.home_tab = TAB_SEARCH;
     g_app.home_page = 0;
     g_app.state = STATE_HOME;
     ui_draw_current_screen(true);
 
-    if (g_app.search_results.empty())
+    if (g_app.search_results.empty() &&
+        g_app.search_suggestion.empty() &&
+        g_app.search_exact_title.empty())
     {
         Message(ICON_INFORMATION, "No results", "No Wikipedia articles matched your query.", 2200);
     }
@@ -521,6 +596,8 @@ void init_app()
 
 void close_image_viewer()
 {
+    ClearTimer(gif_anim_timer_cb);
+    g_app.viewer_gif.close();
     if (g_app.viewer_bmp)
     {
         free(g_app.viewer_bmp);
@@ -529,6 +606,7 @@ void close_image_viewer()
     g_app.viewer_img_bytes.clear();
     g_app.viewer_img_url.clear();
     g_app.viewer_img_caption.clear();
+    g_app.viewer_gif_playing = true;
     g_app.viewer_src_w = 0;
     g_app.viewer_src_h = 0;
     g_app.viewer_zoomed = false;
@@ -545,18 +623,57 @@ void rebuild_image_viewer_bitmap()
     }
     if (g_app.viewer_img_bytes.empty()) return;
 
-    int cap_h = g_app.viewer_img_caption.empty() ? 0 : g_app.ui.sc(132);
-    int pad = g_app.ui.sc(16);
-    int area_w = std::max(120, g_app.width - 2 * pad);
-    int area_h = std::max(120, g_app.height - g_app.ui.header_bottom() - cap_h - 2 * pad);
+    // Fast path: if streaming GIF player is already open (e.g. zoom / rotation), just re-scale active frame!
+    if (g_app.viewer_gif.is_open())
+    {
+        render_viewer_gif_current_frame();
+        if (g_app.state == STATE_IMAGE_VIEW && g_app.viewer_gif_playing && g_app.viewer_gif.frame_count() > 1)
+            schedule_gif_anim_timer();
+        return;
+    }
 
-    int target_w = g_app.viewer_zoomed ? (area_w * 2) : area_w;
-    int target_h = g_app.viewer_zoomed ? (area_h * 2) : area_h;
-    double max_up = g_app.viewer_zoomed ? 8.0 : 4.0;
+    if (is_gif_image(g_app.viewer_img_bytes) && g_app.viewer_gif.open(g_app.viewer_img_bytes))
+    {
+        g_app.viewer_src_w = g_app.viewer_gif.width();
+        g_app.viewer_src_h = g_app.viewer_gif.height();
+        render_viewer_gif_current_frame();
+        if (g_app.state == STATE_IMAGE_VIEW && g_app.viewer_gif_playing && g_app.viewer_gif.frame_count() > 1)
+            schedule_gif_anim_timer();
+        return;
+    }
+
+    int target_w = 0, target_h = 0;
+    double max_up = 4.0;
+    compute_viewer_target_size(target_w, target_h, max_up);
 
     g_app.viewer_bmp = decode_and_scale_image(g_app.viewer_img_bytes, target_w, target_h,
                                               g_app.settings.color_mode, max_up,
                                               &g_app.viewer_src_w, &g_app.viewer_src_h);
+}
+
+void viewer_gif_toggle_play()
+{
+    if (!g_app.viewer_gif.is_open() || g_app.viewer_gif.frame_count() <= 1) return;
+    g_app.viewer_gif_playing = !g_app.viewer_gif_playing;
+    if (g_app.viewer_gif_playing)
+        schedule_gif_anim_timer();
+    else
+        ClearTimer(gif_anim_timer_cb);
+    ui_draw_current_screen(false);
+}
+
+void viewer_gif_step(int delta)
+{
+    if (!g_app.viewer_gif.is_open() || g_app.viewer_gif.frame_count() <= 1) return;
+    g_app.viewer_gif_playing = false;
+    ClearTimer(gif_anim_timer_cb);
+    int n = g_app.viewer_gif.frame_count();
+    int tgt = ((g_app.viewer_gif.current_frame() + delta) % n + n) % n;
+    if (g_app.viewer_gif.seek_frame(tgt))
+    {
+        render_viewer_gif_current_frame();
+        ui_refresh_image_viewer_frame();
+    }
 }
 
 void open_image_viewer(const std::string &url, const std::string &caption)
@@ -566,12 +683,14 @@ void open_image_viewer(const std::string &url, const std::string &caption)
 
     g_app.viewer_img_url = url;
     g_app.viewer_img_caption = caption;
+    g_app.viewer_gif_playing = true;
     g_app.viewer_zoomed = false;
     g_app.viewer_pan_x = 0.5;
     g_app.viewer_pan_y = 0.5;
 
     std::string hires_cache_key = "hires:" + url;
     bool have_bytes = false;
+    bool url_mentions_gif = (to_lower_ascii(url).find(".gif") != std::string::npos);
 
     if (storage_get_cached_image(hires_cache_key, g_app.viewer_img_bytes) && !g_app.viewer_img_bytes.empty())
     {
@@ -580,6 +699,13 @@ void open_image_viewer(const std::string &url, const std::string &caption)
 
     iv_netinfo *ni = NetInfo();
     bool online = (ni && ni->connected != 0);
+
+    // If URL is a .gif but cached hires bytes were a static .png thumbnail from before GIF support, try fetching the original .gif
+    if (have_bytes && url_mentions_gif && !is_gif_image(g_app.viewer_img_bytes) && online)
+    {
+        have_bytes = false;
+        g_app.viewer_img_bytes.clear();
+    }
 
     if (!have_bytes && online)
     {
@@ -640,16 +766,17 @@ void open_image_viewer(const std::string &url, const std::string &caption)
         return;
     }
 
+    g_app.state = STATE_IMAGE_VIEW;
     rebuild_image_viewer_bitmap();
     if (!g_app.viewer_bmp)
     {
+        g_app.state = STATE_ARTICLE;
         close_image_viewer();
         ui_draw_current_screen(true);
         Message(ICON_ERROR, "Image error", "Could not decode image.", 2000);
         return;
     }
 
-    g_app.state = STATE_IMAGE_VIEW;
     ui_draw_current_screen(true);
 }
 
