@@ -1,0 +1,115 @@
+#ifndef WIKI_READER_LAYOUT_H
+#define WIKI_READER_LAYOUT_H
+
+#include "html_parser.h"
+#include "inkview.h"
+
+#include <map>
+#include <string>
+#include <vector>
+
+enum FontRole
+{
+    FROLE_BODY = 0,
+    FROLE_BOLD,
+    FROLE_ITALIC,
+    FROLE_BOLD_ITALIC,
+    FROLE_MONO,
+    FROLE_TITLE,
+    FROLE_H1,
+    FROLE_H2,
+    FROLE_H3,
+    FROLE_CAPTION
+};
+
+struct ReaderFonts
+{
+    ifont *body;
+    ifont *bold;
+    ifont *italic;
+    ifont *bold_italic;
+    ifont *mono;
+    ifont *title;
+    ifont *h1;
+    ifont *h2;
+    ifont *h3;
+    ifont *caption;
+
+    int body_lh;
+    int title_lh;
+    int h1_lh;
+    int h2_lh;
+    int h3_lh;
+    int caption_lh;
+
+    ReaderFonts();
+    ifont *get(FontRole r) const;
+    int line_height(FontRole r) const;
+};
+
+struct PageTextSeg
+{
+    int x;
+    int y;
+    int w;
+    int h;
+    FontRole font;
+    int color;
+    bool underline;
+    std::string text;
+};
+
+struct PageRule
+{
+    int x;
+    int y;
+    int w;
+    int h;
+    int color;
+};
+
+struct PageImageSlot
+{
+    int x;
+    int y;
+    int w;
+    int h;
+    std::string url;
+    std::string caption;
+};
+
+struct PageLinkHitbox
+{
+    int x;
+    int y;
+    int w;
+    int h;
+    std::string target_title;
+    std::string target_anchor;
+};
+
+struct LayoutPage
+{
+    std::vector<PageRule> rules;
+    std::vector<PageTextSeg> texts;
+    std::vector<PageImageSlot> images;
+    std::vector<PageLinkHitbox> links;
+};
+
+struct PaginatedDoc
+{
+    std::vector<LayoutPage> pages;
+    std::map<std::string, int> anchor_to_page;
+};
+
+void open_reader_fonts(ReaderFonts &f, int size_idx, bool use_serif);
+void close_reader_fonts(ReaderFonts &f);
+
+void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
+                      int area_x, int area_y, int area_w, int area_h,
+                      bool show_images, bool color_mode, PaginatedDoc &out_doc);
+
+void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
+                        bool allow_image_network, bool color_mode);
+
+#endif // WIKI_READER_LAYOUT_H

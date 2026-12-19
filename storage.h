@@ -1,0 +1,66 @@
+#ifndef WIKI_READER_STORAGE_H
+#define WIKI_READER_STORAGE_H
+
+#include "wiki_api.h"
+
+#include <cstdint>
+#include <ctime>
+#include <string>
+#include <vector>
+
+struct SavedArticleMeta
+{
+    std::string lang;
+    std::string title;
+    std::string display_title;
+    int last_page;
+    time_t updated_at;
+    bool saved;
+};
+
+struct HistoryItem
+{
+    int id;
+    std::string lang;
+    std::string title;
+    std::string display_title;
+    time_t visited_at;
+};
+
+struct AppSettings
+{
+    std::string lang;       // default "en"
+    int font_size_idx;      // 0=Small, 1=Medium, 2=Large, 3=XL
+    bool use_serif;         // true=LiberationSerif, false=LiberationSans
+    bool show_images;       // true=load & render inline images
+    bool color_mode;        // true=RGB color (Kaleido/simulator), false=grayscale
+
+    AppSettings() : lang("en"), font_size_idx(1), use_serif(true), show_images(true), color_mode(true) {}
+};
+
+bool storage_init(const std::string &data_dir, const std::string &db_path);
+void storage_close();
+
+void storage_load_settings(AppSettings &out);
+void storage_save_settings(const AppSettings &s);
+
+bool storage_get_article(const std::string &lang, const std::string &title,
+                         WikiArticleRaw &out_article, bool *out_saved = NULL, int *out_last_page = NULL);
+void storage_put_article(const WikiArticleRaw &article, bool mark_saved_if_new = false);
+void storage_set_article_saved(const std::string &lang, const std::string &title, bool saved);
+bool storage_is_article_saved(const std::string &lang, const std::string &title);
+void storage_update_article_page(const std::string &lang, const std::string &title, int page);
+void storage_delete_saved_article(const std::string &lang, const std::string &title);
+
+std::vector<SavedArticleMeta> storage_list_saved_articles();
+
+void storage_add_history(const std::string &lang, const std::string &title, const std::string &display_title);
+std::vector<HistoryItem> storage_list_history(int limit = 100);
+void storage_clear_history();
+
+bool storage_get_cached_image(const std::string &url, std::vector<uint8_t> &out_bytes);
+void storage_put_cached_image(const std::string &url, const std::vector<uint8_t> &bytes);
+
+void storage_clear_unsaved_cache();
+
+#endif // WIKI_READER_STORAGE_H

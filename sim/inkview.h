@@ -1,0 +1,119 @@
+#ifndef SIM_INKVIEW_H
+#define SIM_INKVIEW_H
+
+#include <stddef.h>
+
+#define FLASHDIR "./sim_data"
+
+#define BLACK 0x000000
+#define DGRAY 0x555555
+#define LGRAY 0xAAAAAA
+#define WHITE 0xFFFFFF
+
+#define ALIGN_LEFT    1
+#define ALIGN_CENTER  2
+#define ALIGN_RIGHT   4
+#define ALIGN_FIT     8
+#define VALIGN_TOP    16
+#define VALIGN_MIDDLE 32
+#define VALIGN_BOTTOM 64
+#define DOTS          512
+
+#define PANEL_DISABLED 0
+
+#define ICON_INFORMATION 1
+#define ICON_QUESTION    2
+#define ICON_WARNING     3
+#define ICON_ERROR       4
+
+#define KBD_NORMAL     0
+#define KBD_FIRSTUPPER 1
+
+#define EVT_INIT        1
+#define EVT_EXIT        2
+#define EVT_KEYPRESS    3
+#define EVT_POINTERDOWN 4
+#define EVT_POINTERMOVE 5
+#define EVT_POINTERUP   6
+#define EVT_POINTERLONG 7
+
+#define IV_KEY_PREV  10
+#define IV_KEY_PREV2 11
+#define IV_KEY_NEXT  12
+#define IV_KEY_NEXT2 13
+#define HWKEY_PREV   14
+
+#define NET_OK 0
+
+typedef struct ifont_s ifont;
+
+typedef struct ibitmap_s {
+    int width;
+    int height;
+    int depth;
+    int scanline;
+    unsigned char data[1];
+} ibitmap;
+
+typedef struct icanvas_s {
+    int width;
+    int height;
+    int scanline;
+    int depth;
+    int clipx1, clipy1, clipx2, clipy2;
+    unsigned char *addr;
+} icanvas;
+
+typedef struct iv_netinfo_s {
+    int connected;
+    char name[64];
+} iv_netinfo;
+
+typedef int (*iv_handler)(int type, int par1, int par2);
+typedef void (*iv_keyboardhandler)(char *text);
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void InkViewMain(iv_handler h);
+int ScreenWidth(void);
+int ScreenHeight(void);
+void SetPanelType(int type);
+void ClearScreen(void);
+void FullUpdate(void);
+void SoftUpdate(void);
+void PartialUpdate(int x, int y, int w, int h);
+void CloseApp(void);
+
+ifont *OpenFont(const char *name, int size, int aa);
+void CloseFont(ifont *f);
+void SetFont(ifont *f, int color);
+
+void FillArea(int x, int y, int w, int h, int color);
+void DrawRect(int x, int y, int w, int h, int color);
+void DrawLine(int x1, int y1, int x2, int y2, int color);
+void DrawString(int x, int y, const char *s);
+int StringWidth(const char *s);
+char *DrawTextRect(int x, int y, int w, int h, const char *s, int flags);
+
+ibitmap *NewBitmap24(int w, int h);
+void DrawBitmap(int x, int y, const ibitmap *b);
+void DrawBitmapArea(int x, int y, const ibitmap *b, int bx, int by, int bw, int bh);
+icanvas *GetCanvas(void);
+
+void Message(int icon, const char *title, const char *text, int timeout);
+int DialogSynchro(int icon, const char *title, const char *text, const char *b1, const char *b2, const char *b3);
+void OpenKeyboard(const char *title, char *buffer, int maxlen, int flags, iv_keyboardhandler cb);
+
+iv_netinfo *NetInfo(void);
+int NetConnect2(const char *name, bool showHourglass);
+const char *NetError(int e);
+
+int iv_mkdir(const char *path, int mode);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // SIM_INKVIEW_H

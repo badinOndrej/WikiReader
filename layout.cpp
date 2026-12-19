@@ -1,0 +1,686 @@
+#include "layout.h"
+#include "image_loader.h"
+#include "utils.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace
+{
+ifont *open_font_fallback(const char *p1, const char *p2, const char *p3, int size)
+{
+    ifont *f = OpenFont(p1, size, 1);
+    if (!f && p2) f = OpenFont(p2, size, 1);
+    if (!f && p3) f = OpenFont(p3, size, 1);
+    return f;
+}
+
+FontRole style_to_role(int style)
+{
+    if (style & STYLE_MONO) return FROLE_MONO;
+    bool b = (style & STYLE_BOLD) != 0;
+    bool it = (style & STYLE_ITALIC) != 0;
+    if (b && it) return FROLE_BOLD_ITALIC;
+    if (b) return FROLE_BOLD;
+    if (it) return FROLE_ITALIC;
+    return FROLE_BODY;
+}
+
+struct InlineToken
+{
+    std::string text;
+    FontRole font;
+    int color;
+    bool is_link;
+    std::string link_title;
+    std::string link_anchor;
+    bool is_space;
+    int width;
+};
+
+int measure_text(const ReaderFonts &fonts, FontRole role, const std::string &s)
+{
+    if (s.empty()) return 0;
+    ifont *f = fonts.get(role);
+    if (!f) return (int)s.size() * 10;
+    SetFont(f, BLACK);
+    int w = StringWidth(s.c_str());
+    return w > 0 ? w : 0;
+}
+
+void tokenize_runs(const std::vector<TextRun> &runs, const ReaderFonts &fonts,
+                   FontRole forced_role, bool force_role, int base_color, int link_color,
+                   std::vector<InlineToken> &out)
+{
+    out.clear();
+    for (size_t i = 0; i < runs.size(); i++)
+    {
+        const TextRun &r = runs[i];
+        FontRole role = force_role ? forced_role : style_to_role(r.style);
+        bool is_link = ((r.style & STYLE_LINK) != 0) &&
+                       (!r.link_title.empty() || !r.link_anchor.empty());
+        int col = is_link ? link_color : base_color;
+
+        size_t pos = 0;
+        while (pos < r.text.size())
+        {
+            if (r.text[pos] == ' ')
+            {
+                while (pos < r.text.size() && r.text[pos] == ' ')
+                    pos++;
+                InlineToken tok;
+                tok.text = " ";
+                tok.font = role;
+                tok.color = col;
+                tok.is_link = is_link;
+                tok.link_title = r.link_title;
+                tok.link_anchor = r.link_anchor;
+                tok.is_space = true;
+                tok.width = measure_text(fonts, role, " ");
+                out.push_back(tok);
+            }
+            else
+            {
+                size_t start = pos;
+                while (pos < r.text.size() && r.text[pos] != ' ')
+                    pos++;
+                InlineToken tok;
+                tok.text = r.text.substr(start, pos - start);
+                tok.font = role;
+                tok.color = col;
+                tok.is_link = is_link;
+                tok.link_title = r.link_title;
+                tok.link_anchor = r.link_anchor;
+                tok.is_space = false;
+                tok.width = measure_text(fonts, role, tok.text);
+                out.push_back(tok);
+            }
+        }
+    }
+}
+
+struct Paginator
+{
+    const ReaderFonts &fonts;
+    int area_x;
+    int area_y;
+    int area_w;
+    int area_h;
+    bool color_mode;
+    PaginatedDoc &doc;
+    int cur_y;
+
+    Paginator(const ReaderFonts &f, int ax, int ay, int aw, int ah, bool cm, PaginatedDoc &d)
+        : fonts(f), area_x(ax), area_y(ay), area_w(aw), area_h(ah), color_mode(cm), doc(d), cur_y(ay)
+    {
+        doc.pages.clear();
+        doc.anchor_to_page.clear();
+        doc.pages.push_back(LayoutPage());
+    }
+
+    LayoutPage &cur_page()
+    {
+        return doc.pages.back();
+    }
+
+    int cur_page_idx() const
+    {
+        return (int)doc.pages.size() - 1;
+    }
+
+    void new_page()
+    {
+        if (cur_y == area_y && cur_page().texts.empty() &&
+            cur_page().images.empty() && cur_page().rules.empty())
+            return;
+        doc.pages.push_back(LayoutPage());
+        cur_y = area_y;
+    }
+
+    void ensure_space(int needed_h)
+    {
+        if (cur_y + needed_h > area_y + area_h)
+            new_page();
+    }
+
+    void add_space(int px)
+    {
+        if (cur_y > area_y)
+            cur_y += px;
+    }
+
+    void emit_line(const std::vector<InlineToken> &line_toks, int left_x, int lh,
+                   bool draw_quote_bar, bool draw_infobox_bg)
+    {
+        ensure_space(lh);
+        LayoutPage &pg = cur_page();
+
+        if (draw_infobox_bg)
+        {
+            PageRule bg;
+            bg.x = area_x;
+            bg.y = cur_y - 2;
+            bg.w = area_w;
+            bg.h = lh + 4;
+            bg.color = color_mode ? 0x00EEF3F8 : 0x00F4F4F4;
+            pg.rules.push_back(bg);
+
+            PageRule lbar = {area_x, cur_y - 2, 3, lh + 4, color_mode ? 0x00336699 : 0x00777777};
+            pg.rules.push_back(lbar);
+        }
+        else if (draw_quote_bar)
+        {
+            PageRule bar;
+            bar.x = area_x + 12;
+            bar.y = cur_y;
+            bar.w = 4;
+            bar.h = lh;
+            bar.color = color_mode ? 0x00336699 : 0x00666666;
+            pg.rules.push_back(bar);
+        }
+
+        // Merge adjacent tokens with identical style & link target to reduce draw calls
+        int x = left_x;
+        size_t i = 0;
+        while (i < line_toks.size())
+        {
+            const InlineToken &first = line_toks[i];
+            std::string merged = first.text;
+            int seg_w = first.width;
+            size_t j = i + 1;
+            while (j < line_toks.size())
+            {
+                const InlineToken &nxt = line_toks[j];
+                if (nxt.font == first.font &&
+                    nxt.color == first.color &&
+                    nxt.is_link == first.is_link &&
+                    nxt.link_title == first.link_title &&
+                    nxt.link_anchor == first.link_anchor)
+                {
+                    merged += nxt.text;
+                    seg_w += nxt.width;
+                    j++;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            // Re-measure merged string for accurate kerning/underline width
+            int exact_w = measure_text(fonts, first.font, merged);
+            if (exact_w <= 0) exact_w = seg_w;
+
+            PageTextSeg seg;
+            seg.x = x;
+            seg.y = cur_y;
+            seg.w = exact_w;
+            seg.h = lh;
+            seg.font = first.font;
+            seg.color = first.color;
+            seg.underline = first.is_link;
+            seg.text = merged;
+            pg.texts.push_back(seg);
+
+            if (first.is_link)
+            {
+                PageLinkHitbox hb;
+                hb.x = x - 4;
+                hb.y = cur_y - 5;
+                hb.w = exact_w + 8;
+                hb.h = lh + 10;
+                hb.target_title = first.link_title;
+                hb.target_anchor = first.link_anchor;
+                pg.links.push_back(hb);
+            }
+
+            x += exact_w;
+            i = j;
+        }
+
+        cur_y += lh;
+    }
+
+    void layout_tokens(const std::vector<InlineToken> &tokens, int left_indent, int right_indent,
+                       int lh, const std::string &hanging_prefix, FontRole prefix_font,
+                       bool quote_bar, bool infobox_bg)
+    {
+        int x0 = area_x + left_indent;
+        int max_w = area_w - left_indent - right_indent;
+        if (max_w < 120) max_w = 120;
+
+        std::vector<InlineToken> line;
+        int line_w = 0;
+        bool first_line = true;
+
+        auto flush_line = [&]() {
+            // Trim trailing spaces
+            while (!line.empty() && line.back().is_space)
+                line.pop_back();
+            if (line.empty()) return;
+
+            if (first_line && !hanging_prefix.empty())
+            {
+                ensure_space(lh);
+                int pw = measure_text(fonts, prefix_font, hanging_prefix);
+                PageTextSeg pseg;
+                pseg.x = std::max(area_x, x0 - pw - 6);
+                pseg.y = cur_y;
+                pseg.w = pw;
+                pseg.h = lh;
+                pseg.font = prefix_font;
+                pseg.color = BLACK;
+                pseg.underline = false;
+                pseg.text = hanging_prefix;
+                cur_page().texts.push_back(pseg);
+            }
+            emit_line(line, x0, lh, quote_bar, infobox_bg);
+            line.clear();
+            line_w = 0;
+            first_line = false;
+        };
+
+        for (size_t i = 0; i < tokens.size(); i++)
+        {
+            const InlineToken &tok = tokens[i];
+            if (tok.is_space)
+            {
+                if (line.empty())
+                    continue; // never start a wrapped line with a space
+                if (line_w + tok.width <= max_w)
+                {
+                    line.push_back(tok);
+                    line_w += tok.width;
+                }
+                else
+                {
+                    flush_line();
+                }
+                continue;
+            }
+
+            if (line_w + tok.width <= max_w)
+            {
+                line.push_back(tok);
+                line_w += tok.width;
+            }
+            else if (!line.empty() && tok.width <= max_w)
+            {
+                flush_line();
+                line.push_back(tok);
+                line_w = tok.width;
+            }
+            else
+            {
+                // Word itself is wider than max_w: split at UTF-8 boundaries
+                if (!line.empty())
+                    flush_line();
+
+                size_t pos = 0;
+                while (pos < tok.text.size())
+                {
+                    size_t chunk_end = pos;
+                    std::string piece;
+                    while (chunk_end < tok.text.size())
+                    {
+                        size_t nxt = utf8_next_char(tok.text, chunk_end);
+                        std::string cand = tok.text.substr(pos, nxt - pos);
+                        int cw = measure_text(fonts, tok.font, cand);
+                        if (cw > max_w && !piece.empty())
+                            break;
+                        piece = cand;
+                        chunk_end = nxt;
+                        if (cw >= max_w)
+                            break;
+                    }
+                    if (piece.empty()) break;
+
+                    InlineToken sub = tok;
+                    sub.text = piece;
+                    sub.width = measure_text(fonts, tok.font, piece);
+                    line.push_back(sub);
+                    line_w = sub.width;
+                    pos = chunk_end;
+                    if (pos < tok.text.size())
+                        flush_line();
+                }
+            }
+        }
+
+        if (!line.empty())
+            flush_line();
+    }
+};
+} // namespace
+
+ReaderFonts::ReaderFonts()
+    : body(NULL), bold(NULL), italic(NULL), bold_italic(NULL), mono(NULL),
+      title(NULL), h1(NULL), h2(NULL), h3(NULL), caption(NULL),
+      body_lh(34), title_lh(50), h1_lh(42), h2_lh(38), h3_lh(34), caption_lh(26)
+{
+}
+
+ifont *ReaderFonts::get(FontRole r) const
+{
+    switch (r)
+    {
+    case FROLE_BOLD: return bold ? bold : body;
+    case FROLE_ITALIC: return italic ? italic : body;
+    case FROLE_BOLD_ITALIC: return bold_italic ? bold_italic : (bold ? bold : body);
+    case FROLE_MONO: return mono ? mono : body;
+    case FROLE_TITLE: return title ? title : (bold ? bold : body);
+    case FROLE_H1: return h1 ? h1 : (bold ? bold : body);
+    case FROLE_H2: return h2 ? h2 : (bold ? bold : body);
+    case FROLE_H3: return h3 ? h3 : (bold ? bold : body);
+    case FROLE_CAPTION: return caption ? caption : (italic ? italic : body);
+    case FROLE_BODY:
+    default: return body;
+    }
+}
+
+int ReaderFonts::line_height(FontRole r) const
+{
+    switch (r)
+    {
+    case FROLE_TITLE: return title_lh;
+    case FROLE_H1: return h1_lh;
+    case FROLE_H2: return h2_lh;
+    case FROLE_H3: return h3_lh;
+    case FROLE_CAPTION: return caption_lh;
+    default: return body_lh;
+    }
+}
+
+void open_reader_fonts(ReaderFonts &f, int size_idx, bool use_serif)
+{
+    close_reader_fonts(f);
+    static const int BODY_SIZES[4] = {22, 26, 30, 36};
+    if (size_idx < 0) size_idx = 0;
+    if (size_idx > 3) size_idx = 3;
+    int bs = BODY_SIZES[size_idx];
+
+    const char *reg_p = use_serif ? "LiberationSerif" : "LiberationSans";
+    const char *reg_f = use_serif ? "LiberationSerif-Regular" : "LiberationSans-Regular";
+    const char *bld_p = use_serif ? "LiberationSerif-Bold" : "LiberationSans-Bold";
+    const char *ita_p = use_serif ? "LiberationSerif-Italic" : "LiberationSans-Italic";
+    const char *bit_p = use_serif ? "LiberationSerif-BoldItalic" : "LiberationSans-BoldItalic";
+
+    f.body        = open_font_fallback(reg_p, reg_f, "LiberationSans", bs);
+    f.bold        = open_font_fallback(bld_p, "LiberationSans-Bold", reg_p, bs);
+    f.italic      = open_font_fallback(ita_p, "LiberationSans-Italic", reg_p, bs);
+    f.bold_italic = open_font_fallback(bit_p, bld_p, reg_p, bs);
+    f.mono        = open_font_fallback("LiberationMono", "DejaVuSansMono", reg_p, std::max(16, bs - 3));
+    f.title       = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, bs + 12);
+    f.h1          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, bs + 7);
+    f.h2          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, bs + 3);
+    f.h3          = open_font_fallback("LiberationSans-Bold", bld_p, reg_p, bs + 1);
+    f.caption     = open_font_fallback(ita_p, reg_p, "LiberationSans", std::max(16, bs - 5));
+
+    f.body_lh    = (int)(bs * 1.42);
+    f.title_lh   = (int)((bs + 12) * 1.30);
+    f.h1_lh      = (int)((bs + 7) * 1.35);
+    f.h2_lh      = (int)((bs + 3) * 1.35);
+    f.h3_lh      = (int)((bs + 1) * 1.35);
+    f.caption_lh = (int)(std::max(16, bs - 5) * 1.35);
+}
+
+void close_reader_fonts(ReaderFonts &f)
+{
+    if (f.body) CloseFont(f.body);
+    if (f.bold) CloseFont(f.bold);
+    if (f.italic) CloseFont(f.italic);
+    if (f.bold_italic) CloseFont(f.bold_italic);
+    if (f.mono) CloseFont(f.mono);
+    if (f.title) CloseFont(f.title);
+    if (f.h1) CloseFont(f.h1);
+    if (f.h2) CloseFont(f.h2);
+    if (f.h3) CloseFont(f.h3);
+    if (f.caption) CloseFont(f.caption);
+    f = ReaderFonts();
+}
+
+void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
+                      int area_x, int area_y, int area_w, int area_h,
+                      bool show_images, bool color_mode, PaginatedDoc &out_doc)
+{
+    Paginator p(fonts, area_x, area_y, area_w, area_h, color_mode, out_doc);
+    int link_col = color_mode ? 0x000B4DA2 : BLACK;
+
+    // Article display title header on page 1
+    {
+        std::vector<TextRun> tr;
+        TextRun r;
+        r.text = article.display_title.empty() ? article.title : article.display_title;
+        r.style = STYLE_BOLD;
+        tr.push_back(r);
+        std::vector<InlineToken> toks;
+        tokenize_runs(tr, fonts, FROLE_TITLE, true, BLACK, link_col, toks);
+        p.layout_tokens(toks, 0, 0, fonts.title_lh, "", FROLE_TITLE, false, false);
+
+        p.cur_y += 6;
+        PageRule hr = {area_x, p.cur_y, area_w, 2, color_mode ? 0x001D4E89 : BLACK};
+        p.cur_page().rules.push_back(hr);
+        p.cur_y += 18;
+    }
+
+    for (size_t i = 0; i < article.blocks.size(); i++)
+    {
+        const DocBlock &b = article.blocks[i];
+
+        if (b.type == BLOCK_IMAGE)
+        {
+            if (!show_images || b.image_url.empty())
+                continue;
+
+            int img_max_w = std::min(area_w - 24, 620);
+            int img_box_h = std::min(340, area_h / 2);
+
+            // Estimate caption lines
+            std::vector<InlineToken> cap_toks;
+            int cap_h = 0;
+            if (!b.caption.empty())
+            {
+                TextRun cr;
+                cr.text = b.caption;
+                cr.style = STYLE_ITALIC;
+                std::vector<TextRun> cruns(1, cr);
+                tokenize_runs(cruns, fonts, FROLE_CAPTION, true, 0x00333333, link_col, cap_toks);
+                cap_h = fonts.caption_lh * 2 + 8;
+            }
+
+            p.add_space(10);
+            p.ensure_space(img_box_h + cap_h + 16);
+
+            PageImageSlot slot;
+            slot.x = area_x + (area_w - img_max_w) / 2;
+            slot.y = p.cur_y;
+            slot.w = img_max_w;
+            slot.h = img_box_h;
+            slot.url = b.image_url;
+            slot.caption = b.caption;
+            p.cur_page().images.push_back(slot);
+            p.cur_y += img_box_h + 8;
+
+            if (!cap_toks.empty())
+            {
+                p.layout_tokens(cap_toks, 20, 20, fonts.caption_lh, "", FROLE_CAPTION, false, false);
+            }
+            p.add_space(14);
+            continue;
+        }
+
+        if (b.type == BLOCK_HEADING)
+        {
+            FontRole hrole = (b.level <= 1) ? FROLE_H1 : (b.level == 2 ? FROLE_H2 : FROLE_H3);
+            int hlh = fonts.line_height(hrole);
+
+            p.add_space(b.level <= 1 ? 22 : 14);
+            // Prevent orphan heading at bottom of page
+            p.ensure_space(hlh + fonts.body_lh * 2 + 12);
+
+            if (!b.anchor.empty())
+                out_doc.anchor_to_page[b.anchor] = p.cur_page_idx();
+
+            std::vector<InlineToken> toks;
+            tokenize_runs(b.runs, fonts, hrole, true, BLACK, link_col, toks);
+            p.layout_tokens(toks, 0, 0, hlh, "", hrole, false, false);
+
+            if (b.level <= 1)
+            {
+                PageRule hr = {area_x, p.cur_y + 2, area_w, 1, color_mode ? 0x007799BB : 0x00888888};
+                p.cur_page().rules.push_back(hr);
+                p.cur_y += 10;
+            }
+            else
+            {
+                p.cur_y += 6;
+            }
+            continue;
+        }
+
+        if (b.type == BLOCK_PARAGRAPH)
+        {
+            std::vector<InlineToken> toks;
+            tokenize_runs(b.runs, fonts, FROLE_BODY, false, BLACK, link_col, toks);
+            p.layout_tokens(toks, 0, 0, fonts.body_lh, "", FROLE_BODY, false, false);
+            p.add_space(12);
+            continue;
+        }
+
+        if (b.type == BLOCK_LIST_ITEM)
+        {
+            int indent = 36 + b.level * 28;
+            std::vector<InlineToken> toks;
+            tokenize_runs(b.runs, fonts, FROLE_BODY, false, BLACK, link_col, toks);
+            p.layout_tokens(toks, indent, 0, fonts.body_lh, b.bullet, FROLE_BOLD, false, false);
+            p.add_space(6);
+            continue;
+        }
+
+        if (b.type == BLOCK_QUOTE)
+        {
+            p.add_space(6);
+            std::vector<InlineToken> toks;
+            tokenize_runs(b.runs, fonts, FROLE_BODY, false, 0x00222222, link_col, toks);
+            p.layout_tokens(toks, 30, 16, fonts.body_lh, "", FROLE_BODY, true, false);
+            p.add_space(12);
+            continue;
+        }
+
+        if (b.type == BLOCK_NOTE)
+        {
+            std::vector<InlineToken> toks;
+            tokenize_runs(b.runs, fonts, FROLE_CAPTION, true, 0x00444444, link_col, toks);
+            p.layout_tokens(toks, 12, 12, fonts.caption_lh, "", FROLE_CAPTION, false, false);
+            p.add_space(10);
+            continue;
+        }
+
+        if (b.type == BLOCK_PRE)
+        {
+            p.add_space(6);
+            std::vector<InlineToken> toks;
+            tokenize_runs(b.runs, fonts, FROLE_MONO, true, 0x00111111, link_col, toks);
+            p.layout_tokens(toks, 18, 12, fonts.body_lh - 2, "", FROLE_MONO, true, false);
+            p.add_space(12);
+            continue;
+        }
+
+        if (b.type == BLOCK_INFOBOX_TITLE)
+        {
+            p.add_space(6);
+            std::vector<InlineToken> toks;
+            tokenize_runs(b.runs, fonts, FROLE_BOLD, true, BLACK, link_col, toks);
+            p.layout_tokens(toks, 14, 14, fonts.body_lh, "", FROLE_BOLD, false, true);
+            p.add_space(4);
+            continue;
+        }
+
+        if (b.type == BLOCK_INFOBOX_ROW)
+        {
+            std::vector<TextRun> combined;
+            if (!b.label.empty())
+            {
+                TextRun kr;
+                kr.text = b.label + ": ";
+                kr.style = STYLE_BOLD;
+                combined.push_back(kr);
+            }
+            for (size_t r = 0; r < b.runs.size(); r++)
+                combined.push_back(b.runs[r]);
+
+            std::vector<InlineToken> toks;
+            tokenize_runs(combined, fonts, FROLE_BODY, false, BLACK, link_col, toks);
+            p.layout_tokens(toks, 14, 14, fonts.body_lh - 2, "", FROLE_BODY, false, true);
+            p.add_space(3);
+            continue;
+        }
+
+        if (b.type == BLOCK_TABLE_ROW)
+        {
+            std::vector<InlineToken> toks;
+            tokenize_runs(b.runs, fonts, FROLE_BODY, false, 0x00222222, link_col, toks);
+            p.layout_tokens(toks, 10, 10, fonts.body_lh - 2, "", FROLE_BODY, false, true);
+            p.add_space(3);
+            continue;
+        }
+    }
+
+    if (out_doc.pages.empty())
+        out_doc.pages.push_back(LayoutPage());
+}
+
+void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
+                        bool allow_image_network, bool color_mode)
+{
+    // 1. Background rules / fills / dividers
+    for (size_t i = 0; i < page.rules.size(); i++)
+    {
+        const PageRule &r = page.rules[i];
+        FillArea(r.x, r.y, r.w, r.h, r.color);
+    }
+
+    // 2. Images
+    for (size_t i = 0; i < page.images.size(); i++)
+    {
+        const PageImageSlot &slot = page.images[i];
+        ibitmap *bmp = image_memcache_get_or_load(slot.url, slot.w - 8, slot.h - 8,
+                                                  allow_image_network, color_mode);
+        if (bmp)
+        {
+            int bx = slot.x + (slot.w - bmp->width) / 2;
+            int by = slot.y + (slot.h - bmp->height) / 2;
+            DrawBitmap(bx, by, bmp);
+            DrawRect(bx - 1, by - 1, bmp->width + 2, bmp->height + 2, 0x00888888);
+        }
+        else
+        {
+            FillArea(slot.x, slot.y, slot.w, slot.h, 0x00F4F4F4);
+            DrawRect(slot.x, slot.y, slot.w, slot.h, 0x00AAAAAA);
+            SetFont(fonts.get(FROLE_CAPTION), 0x00555555);
+            DrawTextRect(slot.x + 12, slot.y, slot.w - 24, slot.h,
+                         "[Image unavailable]", ALIGN_CENTER | VALIGN_MIDDLE);
+        }
+    }
+
+    // 3. Text segments + subtle underlines for wikilinks
+    int uline_col = color_mode ? 0x003366AA : 0x00444444;
+    for (size_t i = 0; i < page.texts.size(); i++)
+    {
+        const PageTextSeg &seg = page.texts[i];
+        ifont *f = fonts.get(seg.font);
+        if (!f) continue;
+        SetFont(f, seg.color);
+        DrawString(seg.x, seg.y, seg.text.c_str());
+
+        if (seg.underline && seg.w > 2)
+        {
+            int uy = seg.y + (seg.h * 4) / 5;
+            for (int xx = seg.x; xx < seg.x + seg.w; xx += 4)
+            {
+                int dot_w = std::min(2, seg.x + seg.w - xx);
+                FillArea(xx, uy, dot_w, 2, uline_col);
+            }
+        }
+    }
+}

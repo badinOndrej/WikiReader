@@ -1,0 +1,4 @@
+wiki_reader.app
+wiki_reader_sim
+sim_data/
+*.o
