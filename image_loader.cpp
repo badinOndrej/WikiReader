@@ -303,7 +303,8 @@ bool gif_lzw_decode(const std::vector<uint8_t> &lzw_data, int min_code_size,
 }
 
 ibitmap *scale_rgb_to_bitmap(const std::vector<uint8_t> &rgb, int sw, int sh,
-                             int max_w, int max_h, bool color_mode, double max_upscale)
+                             int max_w, int max_h, bool color_mode, double max_upscale,
+                             bool fast_scale = false)
 {
     if (sw <= 0 || sh <= 0 || max_w < 8 || max_h < 8 ||
         rgb.size() < (size_t)sw * (size_t)sh * 3)
@@ -328,6 +329,67 @@ ibitmap *scale_rgb_to_bitmap(const std::vector<uint8_t> &rgb, int sw, int sh,
 
     ibitmap *bmp = NewBitmap24(dw, dh);
     if (!bmp) return NULL;
+
+    // Fast integer nearest-neighbor path for smooth animated GIF playback on ARM e-readers
+    if (fast_scale)
+    {
+        std::vector<int> sx_lut((size_t)dw);
+        for (int dx = 0; dx < dw; dx++)
+            sx_lut[(size_t)dx] = std::min(sw - 1, (int)(((long long)dx * sw) / dw));
+
+        // When upscaling a color GIF during playback, run PocketBook's Kaleido color
+        // calibration at native source resolution first (much fewer pixels -> keeps A2 fast).
+        ibitmap *adj_src = NULL;
+        if (color_mode && (long long)sw * sh < (long long)dw * dh)
+        {
+            adj_src = NewBitmap24(sw, sh);
+            if (adj_src)
+            {
+                for (int sy = 0; sy < sh; sy++)
+                {
+                    memcpy(adj_src->data + (size_t)sy * (size_t)adj_src->scanline,
+                           &rgb[(size_t)sy * (size_t)sw * 3],
+                           (size_t)sw * 3);
+                }
+                adjustBitmapDefault(adj_src);
+            }
+        }
+
+        for (int dy = 0; dy < dh; dy++)
+        {
+            int sy = std::min(sh - 1, (int)(((long long)dy * sh) / dh));
+            const uint8_t *src_row = adj_src
+                                         ? (const uint8_t *)(adj_src->data + (size_t)sy * (size_t)adj_src->scanline)
+                                         : &rgb[(size_t)sy * (size_t)sw * 3];
+            unsigned char *dst = bmp->data + (size_t)dy * (size_t)bmp->scanline;
+            if (color_mode)
+            {
+                for (int dx = 0; dx < dw; dx++)
+                {
+                    const uint8_t *sp = src_row + sx_lut[(size_t)dx] * 3;
+                    dst[dx * 3 + 0] = sp[0];
+                    dst[dx * 3 + 1] = sp[1];
+                    dst[dx * 3 + 2] = sp[2];
+                }
+            }
+            else
+            {
+                for (int dx = 0; dx < dw; dx++)
+                {
+                    const uint8_t *sp = src_row + sx_lut[(size_t)dx] * 3;
+                    unsigned char gray = (unsigned char)((77u * sp[0] + 151u * sp[1] + 28u * sp[2]) >> 8);
+                    dst[dx * 3 + 0] = gray;
+                    dst[dx * 3 + 1] = gray;
+                    dst[dx * 3 + 2] = gray;
+                }
+            }
+        }
+        if (adj_src)
+            free(adj_src);
+        else if (color_mode)
+            adjustBitmapDefault(bmp);
+        return bmp;
+    }
 
     if (scale > 1.001)
     {
@@ -380,6 +442,8 @@ ibitmap *scale_rgb_to_bitmap(const std::vector<uint8_t> &rgb, int sw, int sh,
                 }
             }
         }
+        if (color_mode)
+            adjustBitmapDefault(bmp);
         return bmp;
     }
 
@@ -433,6 +497,8 @@ ibitmap *scale_rgb_to_bitmap(const std::vector<uint8_t> &rgb, int sw, int sh,
         }
     }
 
+    if (color_mode)
+        adjustBitmapDefault(bmp);
     return bmp;
 }
 
@@ -779,10 +845,11 @@ bool GifPlayer::seek_frame(int target_idx)
     return true;
 }
 
-ibitmap *GifPlayer::render_current(int max_w, int max_h, bool color_mode, double max_upscale) const
+ibitmap *GifPlayer::render_current(int max_w, int max_h, bool color_mode, double max_upscale,
+                                   bool fast_scale) const
 {
     if (!is_open() || cur_idx_ < 0) return NULL;
-    return scale_rgb_to_bitmap(canvas_, canvas_w_, canvas_h_, max_w, max_h, color_mode, max_upscale);
+    return scale_rgb_to_bitmap(canvas_, canvas_w_, canvas_h_, max_w, max_h, color_mode, max_upscale, fast_scale);
 }
 
 bool is_gif_image(const std::vector<uint8_t> &bytes)

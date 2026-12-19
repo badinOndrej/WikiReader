@@ -19,7 +19,9 @@
 #define VALIGN_BOTTOM 64
 #define DOTS          512
 
-#define PANEL_DISABLED 0
+#define PANEL_DISABLED     0
+#define PANEL_ENABLED      (1 << 1)
+#define PANEL_NO_FB_OFFSET (1 << 3)
 
 #define ICON_INFORMATION 1
 #define ICON_QUESTION    2
@@ -92,11 +94,25 @@ int ScreenHeight(void);
 int get_screen_dpi(void);
 void SetOrientation(int n);
 int GetOrientation(void);
+typedef enum
+{
+    APPLICATION_READER        = 0,
+    APPLICATION_ATTRIBUTE_MAX = 31
+} APPLICATION_ATTRIBUTE;
+
+void SetCurrentApplicationAttribute(APPLICATION_ATTRIBUTE attribute, int on);
 void SetPanelType(int type);
+int PanelHeight(void);
+int PanelHeightFBOffset(void);
+int DrawPanel(const ibitmap *icon, const char *text, const char *title, int percent);
 void ClearScreen(void);
 void FullUpdate(void);
 void SoftUpdate(void);
 void PartialUpdate(int x, int y, int w, int h);
+void DynamicUpdate(int x, int y, int w, int h);
+void DynamicUpdateA2(int x, int y, int w, int h);
+void ExitUpdateA2(void);
+int IsInA2Update(void);
 void CloseApp(void);
 
 ifont *OpenFont(const char *name, int size, int aa);
@@ -111,6 +127,7 @@ int StringWidth(const char *s);
 char *DrawTextRect(int x, int y, int w, int h, const char *s, int flags);
 
 ibitmap *NewBitmap24(int w, int h);
+void adjustBitmapDefault(ibitmap *bmp);
 void DrawBitmap(int x, int y, const ibitmap *b);
 void DrawBitmapArea(int x, int y, const ibitmap *b, int bx, int by, int bw, int bh);
 icanvas *GetCanvas(void);

@@ -78,7 +78,7 @@ void tokenize_runs(const std::vector<TextRun> &runs, const ReaderFonts &fonts,
             InlineToken ctok;
             ctok.text = r.text;
             ctok.font = FROLE_CITE;
-            ctok.color = color_mode ? 0x002B5C9E : 0x00444444;
+            ctok.color = color_mode ? 0x000050DD : 0x00444444;
             ctok.is_cite = true;
             ctok.link_anchor = r.link_anchor;
             ctok.width = measure_text(fonts, FROLE_CITE, r.text) + 2;
@@ -880,7 +880,7 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                       const std::set<int> &expanded_groups, PaginatedDoc &out_doc)
 {
     Paginator p(fonts, area_x, area_y, area_w, area_h, color_mode, ui_scale, out_doc);
-    int link_col = color_mode ? 0x000B4DA2 : BLACK;
+    int link_col = color_mode ? 0x000050DD : BLACK;
 
     // Index collapsible groups by id for O(1) lookup
     std::map<int, const CollapsibleGroup *> group_map;
@@ -1559,7 +1559,7 @@ void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
     }
 
     // 3. Text segments + subtle underlines for wikilinks
-    int uline_col = color_mode ? 0x003366AA : 0x00444444;
+    int uline_col = color_mode ? 0x000066EE : 0x00444444;
     for (size_t i = 0; i < page.texts.size(); i++)
     {
         const PageTextSeg &seg = page.texts[i];

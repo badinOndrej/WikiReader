@@ -47,11 +47,13 @@ void build_sorted_langlinks()
                   return a.lang < b.lang;
               });
 }
+#ifdef WIKI_SIMULATOR
 void status_bar_timer_cb()
 {
     ui_refresh_status_bar_if_changed();
     SetWeakTimer("wiki_status_tick", status_bar_timer_cb, 30000);
 }
+#endif
 
 void gif_anim_timer_cb();
 
@@ -66,7 +68,7 @@ void compute_viewer_target_size(int &target_w, int &target_h, double &max_up)
     max_up = g_app.viewer_zoomed ? 8.0 : 4.0;
 }
 
-void render_viewer_gif_current_frame()
+void render_viewer_gif_current_frame(bool fast_scale)
 {
     if (g_app.viewer_bmp)
     {
@@ -77,7 +79,7 @@ void render_viewer_gif_current_frame()
     int tw = 0, th = 0;
     double max_up = 4.0;
     compute_viewer_target_size(tw, th, max_up);
-    g_app.viewer_bmp = g_app.viewer_gif.render_current(tw, th, g_app.settings.color_mode, max_up);
+    g_app.viewer_bmp = g_app.viewer_gif.render_current(tw, th, g_app.settings.color_mode, max_up, fast_scale);
 }
 
 void schedule_gif_anim_timer()
@@ -90,7 +92,8 @@ void schedule_gif_anim_timer()
 #ifdef WIKI_SIMULATOR
     if (delay < 50) delay = 50;
 #else
-    if (delay < 180) delay = 180;
+    // Dynamic A2 waveform on PocketBook completes in ~100-125ms
+    if (delay < 110) delay = 110;
 #endif
     if (delay > 5000) delay = 5000;
     SetWeakTimer("wiki_gif_anim", gif_anim_timer_cb, delay);
@@ -103,10 +106,15 @@ void gif_anim_timer_cb()
         return;
     if (g_app.viewer_gif.next_frame())
     {
-        render_viewer_gif_current_frame();
-        ui_refresh_image_viewer_frame();
+        render_viewer_gif_current_frame(true);
+        ui_refresh_image_viewer_frame(true);
     }
     schedule_gif_anim_timer();
+}
+
+inline int active_panel_flags(bool show_status_bar)
+{
+    return show_status_bar ? (PANEL_ENABLED | PANEL_NO_FB_OFFSET) : PANEL_DISABLED;
 }
 } // namespace
 
@@ -144,7 +152,11 @@ void UiMetrics::update(int screen_w, int screen_h, int device_dpi, bool show_sta
     if (dpi_scale > 1.35f) dpi_scale = 1.35f;
 
     scale           = dpi_scale;
+#ifdef WIKI_SIMULATOR
     status_h        = show_status_bar ? sc(34) : 0;
+#else
+    status_h        = show_status_bar ? PanelHeight() : 0;
+#endif
     header_h        = sc(80);
     search_h        = sc(80);
     tabs_h          = sc(66);
@@ -164,7 +176,10 @@ void refresh_home_lists()
 
 void handle_orientation_change(int new_orientation)
 {
+    if (IsInA2Update())
+        ExitUpdateA2();
     SetOrientation(new_orientation);
+    SetPanelType(active_panel_flags(g_app.settings.show_status_bar));
 
     int new_w = ScreenWidth();
     int new_h = ScreenHeight();
@@ -173,6 +188,7 @@ void handle_orientation_change(int new_orientation)
 
     if (new_w == g_app.width && new_h == g_app.height)
     {
+        g_app.ui.update(g_app.width, g_app.height, get_screen_dpi(), g_app.settings.show_status_bar);
         ui_draw_current_screen(true);
         return;
     }
@@ -183,6 +199,7 @@ void handle_orientation_change(int new_orientation)
 
     g_app.width = new_w;
     g_app.height = new_h;
+    g_app.ui.update(g_app.width, g_app.height, get_screen_dpi(), g_app.settings.show_status_bar);
 
     // Re-decode cached images for the new viewport aspect/width
     image_memcache_clear();
@@ -253,6 +270,9 @@ void reload_reader_fonts_and_repaginate()
     if (g_app.has_article && g_app.paginated.pages.size() > 1)
         progress = (double)g_app.article_page / (double)(g_app.paginated.pages.size() - 1);
 
+    SetPanelType(active_panel_flags(g_app.settings.show_status_bar));
+    g_app.width = ScreenWidth();
+    g_app.height = ScreenHeight();
     g_app.ui.update(g_app.width, g_app.height, get_screen_dpi(), g_app.settings.show_status_bar);
     open_reader_fonts(g_app.reader_fonts, g_app.settings.font_size_idx, g_app.settings.use_serif, g_app.ui.scale);
 
@@ -566,17 +586,14 @@ void open_random_article()
 
 void init_app()
 {
-    g_app.width = ScreenWidth();
-    g_app.height = ScreenHeight();
-
-    SetPanelType(PANEL_DISABLED);
-    ClearScreen();
-    FullUpdate();
-
     wiki_api_init();
     storage_init(APP_DATA_DIR, DB_PATH);
     storage_load_settings(g_app.settings);
 
+    SetPanelType(active_panel_flags(g_app.settings.show_status_bar));
+
+    g_app.width = ScreenWidth();
+    g_app.height = ScreenHeight();
     g_app.ui.update(g_app.width, g_app.height, get_screen_dpi(), g_app.settings.show_status_bar);
 
     g_app.font_title   = open_ui_font("LiberationSans-Bold", "LiberationSans", std::max(16, g_app.ui.sc(30)));
@@ -591,12 +608,16 @@ void init_app()
     g_app.state = STATE_HOME;
 
     ui_draw_current_screen(true);
+#ifdef WIKI_SIMULATOR
     SetWeakTimer("wiki_status_tick", status_bar_timer_cb, 30000);
+#endif
 }
 
 void close_image_viewer()
 {
     ClearTimer(gif_anim_timer_cb);
+    if (IsInA2Update())
+        ExitUpdateA2();
     g_app.viewer_gif.close();
     if (g_app.viewer_bmp)
     {
@@ -616,6 +637,8 @@ void close_image_viewer()
 
 void rebuild_image_viewer_bitmap()
 {
+    if (IsInA2Update())
+        ExitUpdateA2();
     if (g_app.viewer_bmp)
     {
         free(g_app.viewer_bmp);
@@ -626,7 +649,7 @@ void rebuild_image_viewer_bitmap()
     // Fast path: if streaming GIF player is already open (e.g. zoom / rotation), just re-scale active frame!
     if (g_app.viewer_gif.is_open())
     {
-        render_viewer_gif_current_frame();
+        render_viewer_gif_current_frame(false);
         if (g_app.state == STATE_IMAGE_VIEW && g_app.viewer_gif_playing && g_app.viewer_gif.frame_count() > 1)
             schedule_gif_anim_timer();
         return;
@@ -636,7 +659,7 @@ void rebuild_image_viewer_bitmap()
     {
         g_app.viewer_src_w = g_app.viewer_gif.width();
         g_app.viewer_src_h = g_app.viewer_gif.height();
-        render_viewer_gif_current_frame();
+        render_viewer_gif_current_frame(false);
         if (g_app.state == STATE_IMAGE_VIEW && g_app.viewer_gif_playing && g_app.viewer_gif.frame_count() > 1)
             schedule_gif_anim_timer();
         return;
@@ -656,10 +679,19 @@ void viewer_gif_toggle_play()
     if (!g_app.viewer_gif.is_open() || g_app.viewer_gif.frame_count() <= 1) return;
     g_app.viewer_gif_playing = !g_app.viewer_gif_playing;
     if (g_app.viewer_gif_playing)
+    {
+        ui_draw_current_screen(false);
         schedule_gif_anim_timer();
+    }
     else
+    {
         ClearTimer(gif_anim_timer_cb);
-    ui_draw_current_screen(false);
+        if (IsInA2Update())
+            ExitUpdateA2();
+        // Re-render paused frame at full high quality and restore crisp full-color/gray display
+        render_viewer_gif_current_frame(false);
+        ui_draw_current_screen(true);
+    }
 }
 
 void viewer_gif_step(int delta)
@@ -667,12 +699,18 @@ void viewer_gif_step(int delta)
     if (!g_app.viewer_gif.is_open() || g_app.viewer_gif.frame_count() <= 1) return;
     g_app.viewer_gif_playing = false;
     ClearTimer(gif_anim_timer_cb);
+    bool was_a2 = (IsInA2Update() != 0);
+    if (was_a2)
+        ExitUpdateA2();
     int n = g_app.viewer_gif.frame_count();
     int tgt = ((g_app.viewer_gif.current_frame() + delta) % n + n) % n;
     if (g_app.viewer_gif.seek_frame(tgt))
     {
-        render_viewer_gif_current_frame();
-        ui_refresh_image_viewer_frame();
+        render_viewer_gif_current_frame(false);
+        if (was_a2)
+            ui_draw_current_screen(true);
+        else
+            ui_refresh_image_viewer_frame(false);
     }
 }
 
@@ -782,7 +820,9 @@ void open_image_viewer(const std::string &url, const std::string &caption)
 
 void shutdown_app()
 {
+#ifdef WIKI_SIMULATOR
     ClearTimer(status_bar_timer_cb);
+#endif
     close_image_viewer();
     if (g_app.has_article)
     {

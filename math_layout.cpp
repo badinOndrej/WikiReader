@@ -98,11 +98,11 @@ bool parse_hex_color(const std::string &s, int &out_col)
         return false;
     }
     std::string low = to_lower_ascii(t);
-    if (low == "red")    { out_col = 0x00C81E1E; return true; }
-    if (low == "blue")   { out_col = 0x001D4E89; return true; }
-    if (low == "green")  { out_col = 0x0014803C; return true; }
-    if (low == "orange") { out_col = 0x00D96B16; return true; }
-    if (low == "purple") { out_col = 0x007A288A; return true; }
+    if (low == "red")    { out_col = 0x00EE0000; return true; }
+    if (low == "blue")   { out_col = 0x000044EE; return true; }
+    if (low == "green")  { out_col = 0x00009922; return true; }
+    if (low == "orange") { out_col = 0x00FF6600; return true; }
+    if (low == "purple") { out_col = 0x009900CC; return true; }
     if (low == "gray" || low == "grey") { out_col = 0x00666666; return true; }
     if (low == "black")  { out_col = BLACK; return true; }
     return false;

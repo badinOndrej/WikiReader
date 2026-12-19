@@ -39,7 +39,9 @@ public:
     bool seek_frame(int target_idx);
 
     // Scales the currently composited frame to a 24-bit RGB ibitmap (caller owns & free()s).
-    ibitmap *render_current(int max_w, int max_h, bool color_mode, double max_upscale) const;
+    // When fast_scale is true, uses a fast integer nearest-neighbor pass for smooth animated playback.
+    ibitmap *render_current(int max_w, int max_h, bool color_mode, double max_upscale,
+                            bool fast_scale = false) const;
 
 private:
     struct FrameMeta

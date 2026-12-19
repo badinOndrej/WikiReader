@@ -34,7 +34,7 @@ void draw_button(int x, int y, int w, int h, const char *label, bool active,
 {
     int accent = (active_color_override >= 0)
                      ? active_color_override
-                     : (g_app.settings.color_mode ? 0x001D4E89 : BLACK);
+                     : (g_app.settings.color_mode ? 0x000050CC : BLACK);
     int bg = active ? accent : (disabled ? 0x00F4F4F4 : WHITE);
     int fg = active ? WHITE : (disabled ? 0x00999999 : BLACK);
     int border = disabled ? 0x00BBBBBB : (active ? accent : (g_app.settings.color_mode ? 0x00334455 : BLACK));
@@ -61,6 +61,7 @@ void draw_badge(int x, int y, int w, int h, const char *label)
 
 inline int S(int px) { return g_app.ui.sc(px); }
 
+#ifdef WIKI_SIMULATOR
 struct StatusSnapshot
 {
     int hour;
@@ -100,9 +101,17 @@ StatusSnapshot read_status_snapshot()
         st.wifi_name = ni->name;
     return st;
 }
+#endif
 
 void draw_status_bar()
 {
+    if (!g_app.settings.show_status_bar) return;
+
+#ifndef WIKI_SIMULATOR
+    // Use PocketBook's real native system status bar
+    DrawPanel(NULL, "", "", -1);
+    return;
+#else
     int sh = g_app.ui.status_h;
     if (sh <= 0) return;
 
@@ -179,6 +188,7 @@ void draw_status_bar()
     SetFont(g_app.font_small, bat_col);
     DrawTextRect(g_app.width * 2 / 3, 0, bat_x - S(8) - g_app.width * 2 / 3, sh - 1,
                  bbuf, ALIGN_RIGHT | VALIGN_MIDDLE);
+#endif
 }
 
 void draw_footer_pagination(int cur_page, int total_pages, const char *extra_left = NULL)
@@ -667,7 +677,7 @@ int draw_article_screen()
     draw_button(right_x, by, home_w, bh, "Home", false);
 
     int save_x = right_x - gap_x - save_w;
-    int save_col = g_app.settings.color_mode ? 0x001B6B4A : BLACK;
+    int save_col = g_app.settings.color_mode ? 0x00008833 : BLACK;
     draw_button(save_x, by, save_w, bh, g_app.article_saved ? "Saved" : "Save", g_app.article_saved, false, save_col);
 
     int title_x = pad_x + back_w + gap_x + fwd_w + S(14);
@@ -1367,10 +1377,13 @@ void draw_settings_screen()
     draw_button(s.stor_x, s.stor_y, bw2_s, s.bh, "Clear History", false);
     draw_button(s.stor_x + bw2_s + s.gap, s.stor_y, bw2_s, s.bh, "Clear Unsaved Cache", false);
 
+    icanvas *cv = GetCanvas();
+    int fb_bpp = cv ? cv->depth : 0;
+    char note_buf[160];
+    snprintf(note_buf, sizeof(note_buf),
+             "Note: Clearing cache keeps Saved Offline articles intact.  (Display: %d-bit)", fb_bpp);
     SetFont(g_app.font_small, 0x00555555);
-    DrawTextRect(s.note_x, s.note_y, s.note_w, S(34),
-                 "Note: Clearing cache keeps all your Saved Offline articles intact.",
-                 ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+    DrawTextRect(s.note_x, s.note_y, s.note_w, S(34), note_buf, ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 }
 
 // ============================================================================
@@ -2286,6 +2299,7 @@ void ui_draw_current_screen(bool full_refresh)
 
 void ui_refresh_status_bar_if_changed()
 {
+#ifdef WIKI_SIMULATOR
     if (g_app.ui.status_h <= 0) return;
     StatusSnapshot cur = read_status_snapshot();
     if (cur != g_last_status)
@@ -2293,21 +2307,35 @@ void ui_refresh_status_bar_if_changed()
         draw_status_bar();
         PartialUpdate(0, 0, g_app.width, g_app.ui.status_h);
     }
+#endif
 }
 
-void ui_refresh_image_viewer_frame()
+void ui_refresh_image_viewer_frame(bool fast_a2)
 {
     if (g_app.state != STATE_IMAGE_VIEW) return;
+    int vx = 0, vy = 0, vw = 0, vh = 0;
+#ifndef WIKI_SIMULATOR
+    if (fast_a2)
+    {
+        // Fast Dynamic A2 animation update on PocketBook e-ink (matching pbdoom):
+        // update ONLY the image viewport without stalling on a second header refresh.
+        draw_image_viewer_viewport(vx, vy, vw, vh);
+        DynamicUpdateA2(vx, vy, vw, vh);
+        return;
+    }
+#else
+    (void)fast_a2;
+#endif
     draw_image_viewer_header();
     PartialUpdate(0, g_app.ui.header_top(), g_app.width, g_app.ui.header_h);
-    int vx = 0, vy = 0, vw = 0, vh = 0;
     draw_image_viewer_viewport(vx, vy, vw, vh);
     PartialUpdate(vx, vy, vw, vh);
 }
 
 void ui_handle_tap(int x, int y)
 {
-    // Tap on top status strip: left = Wi-Fi connect/info, center/right = PocketBook Control Panel
+#ifdef WIKI_SIMULATOR
+    // Desktop simulator mock status strip tap
     if (g_app.ui.status_h > 0 && y < g_app.ui.status_h)
     {
         if (x < g_app.width / 3)
@@ -2330,6 +2358,11 @@ void ui_handle_tap(int x, int y)
         }
         return;
     }
+#else
+    // On PocketBook hardware, taps in the native top system panel are handled by InkView itself.
+    if (g_app.ui.status_h > 0 && y < g_app.ui.status_h)
+        return;
+#endif
 
     switch (g_app.state)
     {

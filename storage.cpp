@@ -174,16 +174,7 @@ void storage_load_settings(AppSettings &out)
     if (out.font_size_idx > 3) out.font_size_idx = 3;
     out.use_serif = (get_setting("use_serif", "1") != "0");
     out.show_images = (get_setting("show_images", "1") != "0");
-    std::string cm = get_setting("color_mode", "");
-    if (cm.empty())
-    {
-        icanvas *c = GetCanvas();
-        out.color_mode = (c && c->depth >= 24);
-    }
-    else
-    {
-        out.color_mode = (cm != "0");
-    }
+    out.color_mode = (get_setting("color_mode", "1") != "0");
     out.show_status_bar = (get_setting("show_status_bar", "1") != "0");
     out.ref_mode = atoi(get_setting("ref_mode", "1").c_str());
     if (out.ref_mode < 0) out.ref_mode = 0;

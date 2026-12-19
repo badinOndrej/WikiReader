@@ -501,7 +501,32 @@ void SetOrientation(int n)
     resize_sim_framebuffer(nw, nh);
 }
 
-void SetPanelType(int) {}
+static int g_sim_panel_type = PANEL_DISABLED;
+static int g_sim_in_a2 = 0;
+
+void SetCurrentApplicationAttribute(APPLICATION_ATTRIBUTE, int) {}
+
+void SetPanelType(int type)
+{
+    g_sim_panel_type = type;
+}
+
+int PanelHeight(void)
+{
+    if (g_sim_panel_type == PANEL_DISABLED) return 0;
+    return 36;
+}
+
+int PanelHeightFBOffset(void)
+{
+    if (g_sim_panel_type & PANEL_NO_FB_OFFSET) return 0;
+    return PanelHeight();
+}
+
+int DrawPanel(const ibitmap *, const char *, const char *, int)
+{
+    return 0;
+}
 
 void ClearScreen(void)
 {
@@ -510,6 +535,7 @@ void ClearScreen(void)
 
 void FullUpdate(void)
 {
+    g_sim_in_a2 = 0;
     copy_fb_rect_to_present(0, 0, g_screen_w, g_screen_h);
     present_frame();
 }
@@ -524,6 +550,29 @@ void PartialUpdate(int x, int y, int w, int h)
 {
     copy_fb_rect_to_present(x, y, w, h);
     present_frame();
+}
+
+void DynamicUpdate(int x, int y, int w, int h)
+{
+    PartialUpdate(x, y, w, h);
+}
+
+void DynamicUpdateA2(int x, int y, int w, int h)
+{
+    g_sim_in_a2 = 1;
+    PartialUpdate(x, y, w, h);
+}
+
+void ExitUpdateA2(void)
+{
+    if (!g_sim_in_a2) return;
+    g_sim_in_a2 = 0;
+    FullUpdate();
+}
+
+int IsInA2Update(void)
+{
+    return g_sim_in_a2;
 }
 
 void CloseApp(void)
@@ -773,6 +822,8 @@ ibitmap *NewBitmap24(int w, int h)
     b->scanline = w * 3;
     return b;
 }
+
+void adjustBitmapDefault(ibitmap *) {}
 
 void DrawBitmapArea(int x, int y, const ibitmap *b, int bx, int by, int bw, int bh)
 {
