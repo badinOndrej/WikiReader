@@ -122,6 +122,12 @@ struct AppContext
     std::string citation_popup_id;
     std::string citation_popup_label;
 
+    // Find-in-article state
+    bool find_active;
+    std::string find_query;
+    std::vector<ArticleFindMatch> find_matches;
+    int find_current_idx;
+
     // Navigation history (Back / Forward)
     std::vector<NavEntry> back_stack;
     std::vector<NavEntry> forward_stack;
@@ -173,7 +179,9 @@ void close_image_viewer();
 void rebuild_image_viewer_bitmap();
 void viewer_gif_toggle_play();
 void viewer_gif_step(int delta);
-void close_image_viewer();
+void start_find_in_article(const std::string &query);
+void step_find_in_article(int delta);
+void clear_find_in_article();
 void refresh_home_lists();
 
 #endif // WIKI_READER_APP_H

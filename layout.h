@@ -126,6 +126,20 @@ struct LayoutPage
     std::vector<PageCitationHitbox> citations;
 };
 
+struct FindHighlightRect
+{
+    int x;
+    int y;
+    int w;
+    int h;
+};
+
+struct ArticleFindMatch
+{
+    int page;
+    std::vector<FindHighlightRect> rects;
+};
+
 struct PaginatedDoc
 {
     std::vector<LayoutPage> pages;
@@ -140,9 +154,15 @@ void paginate_article(const ParsedArticle &article, const ReaderFonts &fonts,
                       bool show_images, bool color_mode, float ui_scale,
                       const std::set<int> &expanded_groups, PaginatedDoc &out_doc);
 
+void find_in_paginated_doc(const PaginatedDoc &doc, const ReaderFonts &fonts,
+                           const std::string &query,
+                           std::vector<ArticleFindMatch> &out_matches);
+
 void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
                         bool allow_image_network, bool color_mode,
-                        bool defer_uncached = false, int *out_pending_count = NULL);
+                        bool defer_uncached = false, int *out_pending_count = NULL,
+                        const std::vector<ArticleFindMatch> *find_matches = NULL,
+                        int active_find_idx = -1, int current_page_idx = -1);
 
 void load_and_render_pending_images(const LayoutPage &page, const ReaderFonts &fonts,
                                     bool color_mode);

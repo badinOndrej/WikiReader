@@ -647,6 +647,43 @@ void draw_citation_popup()
     }
 }
 
+struct FindBarLayout
+{
+    int bar_y, bar_h;
+    int btn_y, btn_h;
+    int qx, qw;
+    int prev_x, prev_w;
+    int cnt_x, cnt_w;
+    int next_x, next_w;
+    int close_x, close_w;
+};
+
+FindBarLayout compute_find_bar_layout()
+{
+    FindBarLayout f;
+    f.bar_h = g_app.ui.reader_bot_h;
+    f.bar_y = g_app.height - f.bar_h;
+    int vpad = S(10);
+    f.btn_h = f.bar_h - 2 * vpad;
+    f.btn_y = f.bar_y + vpad;
+
+    int pad = S(14);
+    int gap = S(8);
+    f.close_w = S(72);
+    f.next_w  = S(72);
+    f.cnt_w   = S(124);
+    f.prev_w  = S(72);
+
+    f.close_x = g_app.width - pad - f.close_w;
+    f.next_x  = f.close_x - gap - f.next_w;
+    f.cnt_x   = f.next_x - gap - f.cnt_w;
+    f.prev_x  = f.cnt_x - gap - f.prev_w;
+
+    f.qx = pad;
+    f.qw = std::max(S(100), f.prev_x - gap - f.qx);
+    return f;
+}
+
 int draw_article_screen()
 {
     int pending_images = 0;
@@ -698,43 +735,76 @@ int draw_article_screen()
         g_app.article_page = p;
 
         render_layout_page(g_app.paginated.pages[(size_t)p], g_app.reader_fonts,
-                           false, g_app.settings.color_mode, true, &pending_images);
+                           false, g_app.settings.color_mode, true, &pending_images,
+                           g_app.find_active ? &g_app.find_matches : NULL,
+                           g_app.find_active ? g_app.find_current_idx : -1, p);
     }
 
-    // 3. Reader Bottom Bar
+    // 3. Reader Bottom Bar (or active Find-in-article bar)
     int bot_y = g_app.height - rbot;
     FillArea(0, bot_y, g_app.width, rbot, WHITE);
     FillArea(0, bot_y, g_app.width, 2, BLACK);
 
-    int vpad = S(10);
-    int bbh = rbot - 2 * vpad;
-    int bby = bot_y + vpad;
-    int pad = S(14);
-    int gap = S(8);
+    if (g_app.find_active)
+    {
+        FindBarLayout fb = compute_find_bar_layout();
+        bool col = g_app.settings.color_mode;
+        int q_bg = col ? 0x00FFF8DC : 0x00F4F4F4;
+        int q_bd = col ? 0x00CC6600 : BLACK;
+        FillArea(fb.qx, fb.btn_y, fb.qw, fb.btn_h, q_bg);
+        DrawRect(fb.qx, fb.btn_y, fb.qw, fb.btn_h, q_bd);
 
-    int nav_btn_w = S(72);
-    int page_lbl_w = S(132);
-    int right_nav_total = nav_btn_w * 2 + page_lbl_w + gap * 2;
-    int left_avail = g_app.width - 2 * pad - right_nav_total - S(14);
-    int tool_w = std::max(S(64), (left_avail - 3 * gap) / 4);
+        std::string qlbl = "Find: " + g_app.find_query;
+        SetFont(g_app.font_regular, BLACK);
+        DrawTextRect(fb.qx + S(12), fb.btn_y, fb.qw - S(24), fb.btn_h,
+                     qlbl.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
-    draw_button(pad + 0 * (tool_w + gap), bby, tool_w, bbh, "TOC", false, g_app.parsed_article.sections.empty());
-    draw_button(pad + 1 * (tool_w + gap), bby, tool_w, bbh, "Aa", false);
-    draw_button(pad + 2 * (tool_w + gap), bby, tool_w, bbh, "Lang", false, g_app.sorted_langlinks.empty());
-    draw_button(pad + 3 * (tool_w + gap), bby, tool_w, bbh, "Search", false);
+        int n = (int)g_app.find_matches.size();
+        bool no_matches = (n <= 0);
+        draw_button(fb.prev_x, fb.btn_y, fb.prev_w, fb.btn_h, "<", false, no_matches);
+        draw_button(fb.next_x, fb.btn_y, fb.next_w, fb.btn_h, ">", false, no_matches);
 
-    int total_p = (int)g_app.paginated.pages.size();
-    if (total_p < 1) total_p = 1;
-    int nx_next = g_app.width - pad - nav_btn_w;
-    int nx_lbl  = nx_next - gap - page_lbl_w;
-    int nx_prev = nx_lbl - gap - nav_btn_w;
+        char cbuf[48];
+        if (no_matches)
+            snprintf(cbuf, sizeof(cbuf), "0 / 0");
+        else
+            snprintf(cbuf, sizeof(cbuf), "%d / %d", g_app.find_current_idx + 1, n);
+        draw_button(fb.cnt_x, fb.btn_y, fb.cnt_w, fb.btn_h, cbuf, false, no_matches);
+        draw_button(fb.close_x, fb.btn_y, fb.close_w, fb.btn_h, "X", false);
+    }
+    else
+    {
+        int vpad = S(10);
+        int bbh = rbot - 2 * vpad;
+        int bby = bot_y + vpad;
+        int pad = S(14);
+        int gap = S(8);
 
-    draw_button(nx_prev, bby, nav_btn_w, bbh, "<", false, g_app.article_page <= 0);
-    draw_button(nx_next, bby, nav_btn_w, bbh, ">", false, g_app.article_page >= total_p - 1);
+        int nav_btn_w = S(72);
+        int page_lbl_w = S(132);
+        int right_nav_total = nav_btn_w * 2 + page_lbl_w + gap * 2;
+        int left_avail = g_app.width - 2 * pad - right_nav_total - S(14);
+        int tool_w = std::max(S(56), (left_avail - 4 * gap) / 5);
 
-    char pbuf[48];
-    snprintf(pbuf, sizeof(pbuf), "%d / %d", g_app.article_page + 1, total_p);
-    draw_button(nx_lbl, bby, page_lbl_w, bbh, pbuf, false, total_p <= 1);
+        draw_button(pad + 0 * (tool_w + gap), bby, tool_w, bbh, "TOC", false, g_app.parsed_article.sections.empty());
+        draw_button(pad + 1 * (tool_w + gap), bby, tool_w, bbh, "Aa", false);
+        draw_button(pad + 2 * (tool_w + gap), bby, tool_w, bbh, "Lang", false, g_app.sorted_langlinks.empty());
+        draw_button(pad + 3 * (tool_w + gap), bby, tool_w, bbh, "Find", false);
+        draw_button(pad + 4 * (tool_w + gap), bby, tool_w, bbh, "Search", false);
+
+        int total_p = (int)g_app.paginated.pages.size();
+        if (total_p < 1) total_p = 1;
+        int nx_next = g_app.width - pad - nav_btn_w;
+        int nx_lbl  = nx_next - gap - page_lbl_w;
+        int nx_prev = nx_lbl - gap - nav_btn_w;
+
+        draw_button(nx_prev, bby, nav_btn_w, bbh, "<", false, g_app.article_page <= 0);
+        draw_button(nx_next, bby, nav_btn_w, bbh, ">", false, g_app.article_page >= total_p - 1);
+
+        char pbuf[48];
+        snprintf(pbuf, sizeof(pbuf), "%d / %d", g_app.article_page + 1, total_p);
+        draw_button(nx_lbl, bby, page_lbl_w, bbh, pbuf, false, total_p <= 1);
+    }
 
     if (g_app.citation_popup_open)
         draw_citation_popup();
@@ -1405,6 +1475,23 @@ void on_search_keyboard_done(char *text)
     perform_search(q);
 }
 
+void on_find_keyboard_done(char *text)
+{
+    if (!text)
+    {
+        ui_draw_current_screen(true);
+        return;
+    }
+    std::string q = trim_whitespace(text);
+    if (q.empty())
+    {
+        clear_find_in_article();
+        ui_draw_current_screen(true);
+        return;
+    }
+    start_find_in_article(q);
+}
+
 void on_custom_lang_keyboard_done(char *text)
 {
     if (!text || !text[0])
@@ -1697,16 +1784,59 @@ void handle_article_tap(int x, int y)
         return;
     }
 
-    // 2. Reader Bottom Bar
+    // 2. Reader Bottom Bar (or active Find-in-article bar)
     if (y >= g_app.height - rbot)
     {
+        if (g_app.find_active)
+        {
+            FindBarLayout fb = compute_find_bar_layout();
+            if (x >= fb.close_x - S(4))
+            {
+                clear_find_in_article();
+                ui_draw_current_screen(true);
+                return;
+            }
+            if (x >= fb.next_x - S(4))
+            {
+                step_find_in_article(1);
+                return;
+            }
+            if (x >= fb.cnt_x - S(4))
+            {
+                // Re-center on current match's page if user paged away
+                if (!g_app.find_matches.empty() && g_app.find_current_idx >= 0 &&
+                    g_app.find_current_idx < (int)g_app.find_matches.size())
+                {
+                    int target_p = g_app.find_matches[(size_t)g_app.find_current_idx].page;
+                    if (g_app.article_page != target_p)
+                    {
+                        g_app.article_page = target_p;
+                        storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
+                        ui_draw_current_screen(true);
+                    }
+                }
+                return;
+            }
+            if (x >= fb.prev_x - S(4))
+            {
+                step_find_in_article(-1);
+                return;
+            }
+            if (x >= fb.qx && x <= fb.qx + fb.qw)
+            {
+                ui_open_find_keyboard();
+                return;
+            }
+            return;
+        }
+
         int pad = S(14);
         int gap = S(8);
         int nav_btn_w = S(72);
         int page_lbl_w = S(132);
         int right_nav_total = nav_btn_w * 2 + page_lbl_w + gap * 2;
         int left_avail = g_app.width - 2 * pad - right_nav_total - S(14);
-        int tool_w = std::max(S(64), (left_avail - 3 * gap) / 4);
+        int tool_w = std::max(S(56), (left_avail - 4 * gap) / 5);
 
         int nx_next = g_app.width - pad - nav_btn_w;
         int nx_lbl  = nx_next - gap - page_lbl_w;
@@ -1732,7 +1862,7 @@ void handle_article_tap(int x, int y)
             ui_handle_prev_key();
             return;
         }
-        if (x < pad + 4 * (tool_w + gap))
+        if (x < pad + 5 * (tool_w + gap))
         {
             int idx = (x - pad) / (tool_w + gap);
             if (idx == 0 && !g_app.parsed_article.sections.empty())
@@ -1756,6 +1886,10 @@ void handle_article_tap(int x, int y)
                 ui_draw_current_screen(true);
             }
             else if (idx == 3)
+            {
+                ui_open_find_keyboard();
+            }
+            else if (idx == 4)
             {
                 ui_open_search_keyboard();
             }
@@ -2549,6 +2683,12 @@ void ui_handle_back_key()
             ui_draw_current_screen(false);
             return;
         }
+        if (g_app.find_active)
+        {
+            clear_find_in_article();
+            ui_draw_current_screen(true);
+            return;
+        }
         if (!g_app.back_stack.empty())
         {
             NavEntry cur = {g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page};
@@ -2576,6 +2716,12 @@ void ui_open_search_keyboard()
     snprintf(g_app.kbd_buf, sizeof(g_app.kbd_buf), "%s", g_app.last_search_query.c_str());
     std::string prompt = "Search Wikipedia (" + to_upper_ascii(g_app.settings.lang) + ")";
     OpenKeyboard(prompt.c_str(), g_app.kbd_buf, (int)sizeof(g_app.kbd_buf) - 1, KBD_NORMAL, on_search_keyboard_done);
+}
+
+void ui_open_find_keyboard()
+{
+    snprintf(g_app.kbd_buf, sizeof(g_app.kbd_buf), "%s", g_app.find_query.c_str());
+    OpenKeyboard("Find in article", g_app.kbd_buf, (int)sizeof(g_app.kbd_buf) - 1, KBD_NORMAL, on_find_keyboard_done);
 }
 
 void ui_open_custom_lang_keyboard()

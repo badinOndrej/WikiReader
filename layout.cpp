@@ -1503,9 +1503,280 @@ void draw_image_slot_result(const PageImageSlot &slot, ibitmap *bmp, const Reade
 }
 } // namespace
 
+namespace
+{
+uint32_t decode_utf8_cp(const std::string &s, size_t &pos)
+{
+    unsigned char c = (unsigned char)s[pos];
+    if (c < 0x80)
+    {
+        pos++;
+        return c;
+    }
+    if ((c & 0xE0) == 0xC0 && pos + 1 < s.size())
+    {
+        uint32_t cp = ((uint32_t)(c & 0x1F) << 6) | (uint32_t)((unsigned char)s[pos + 1] & 0x3F);
+        pos += 2;
+        return cp;
+    }
+    if ((c & 0xF0) == 0xE0 && pos + 2 < s.size())
+    {
+        uint32_t cp = ((uint32_t)(c & 0x0F) << 12) |
+                      ((uint32_t)((unsigned char)s[pos + 1] & 0x3F) << 6) |
+                      (uint32_t)((unsigned char)s[pos + 2] & 0x3F);
+        pos += 3;
+        return cp;
+    }
+    if ((c & 0xF8) == 0xF0 && pos + 3 < s.size())
+    {
+        uint32_t cp = ((uint32_t)(c & 0x07) << 18) |
+                      ((uint32_t)((unsigned char)s[pos + 1] & 0x3F) << 12) |
+                      ((uint32_t)((unsigned char)s[pos + 2] & 0x3F) << 6) |
+                      (uint32_t)((unsigned char)s[pos + 3] & 0x3F);
+        pos += 4;
+        return cp;
+    }
+    pos++;
+    return c;
+}
+
+uint32_t fold_cp_lower(uint32_t cp)
+{
+    // Normalize spaces / non-breaking spaces to ASCII space
+    if (cp == '\t' || cp == '\n' || cp == '\r' || cp == 0x00A0 ||
+        cp == 0x2009 || cp == 0x202F)
+        return ' ';
+    // ASCII A-Z
+    if (cp >= 'A' && cp <= 'Z')
+        return cp + 32;
+    // Latin-1 Supplement uppercase
+    if ((cp >= 0x00C0 && cp <= 0x00D6) || (cp >= 0x00D8 && cp <= 0x00DE))
+        return cp + 0x20;
+    // Latin Extended-A (Czech, Slovak, Polish, etc.)
+    if (cp >= 0x0100 && cp <= 0x017F)
+    {
+        if (cp == 0x0178) return 0x00FF; // Ÿ -> ÿ
+        if ((cp <= 0x0136 && (cp & 1) == 0) ||
+            (cp >= 0x0139 && cp <= 0x0147 && (cp & 1) == 1) ||
+            (cp >= 0x014A && cp <= 0x0176 && (cp & 1) == 0) ||
+            (cp >= 0x0179 && cp <= 0x017D && (cp & 1) == 1))
+            return cp + 1;
+    }
+    // Greek uppercase
+    if ((cp >= 0x0391 && cp <= 0x03A1) || (cp >= 0x03A3 && cp <= 0x03AB))
+        return cp + 0x20;
+    // Cyrillic uppercase
+    if (cp >= 0x0410 && cp <= 0x042F)
+        return cp + 0x20;
+    if (cp >= 0x0400 && cp <= 0x040F)
+        return cp + 0x50;
+    return cp;
+}
+
+struct StreamChar
+{
+    uint32_t cp;
+    int seg_idx;       // -1 for synthetic inter-segment space
+    size_t byte_start;
+    size_t byte_end;
+};
+
+void build_folded_query(const std::string &q, std::vector<uint32_t> &out)
+{
+    out.clear();
+    size_t pos = 0;
+    bool prev_space = true;
+    while (pos < q.size())
+    {
+        uint32_t cp = fold_cp_lower(decode_utf8_cp(q, pos));
+        if (cp == ' ')
+        {
+            if (!prev_space)
+            {
+                out.push_back(' ');
+                prev_space = true;
+            }
+        }
+        else
+        {
+            out.push_back(cp);
+            prev_space = false;
+        }
+    }
+    while (!out.empty() && out.back() == ' ')
+        out.pop_back();
+}
+} // namespace
+
+void find_in_paginated_doc(const PaginatedDoc &doc, const ReaderFonts &fonts,
+                           const std::string &query,
+                           std::vector<ArticleFindMatch> &out_matches)
+{
+    out_matches.clear();
+    std::vector<uint32_t> qcps;
+    build_folded_query(query, qcps);
+    if (qcps.empty())
+        return;
+
+    for (size_t pi = 0; pi < doc.pages.size(); pi++)
+    {
+        const LayoutPage &pg = doc.pages[pi];
+        if (pg.texts.empty()) continue;
+
+        std::vector<StreamChar> stream;
+        stream.reserve(pg.texts.size() * 16);
+
+        for (size_t si = 0; si < pg.texts.size(); si++)
+        {
+            const PageTextSeg &seg = pg.texts[si];
+            if (seg.text.empty()) continue;
+
+            // Insert a synthetic space between segments that are not horizontally touching on the same line
+            if (!stream.empty() && stream.back().cp != ' ')
+            {
+                bool same_line_touching = false;
+                if (si > 0)
+                {
+                    const PageTextSeg &prev = pg.texts[si - 1];
+                    int dy = abs(seg.y - prev.y);
+                    int gap_x = seg.x - (prev.x + prev.w);
+                    if (dy <= std::max(2, prev.h / 2) && gap_x >= -2 && gap_x <= 2)
+                        same_line_touching = true;
+                }
+                if (!same_line_touching)
+                {
+                    StreamChar sp = {' ', -1, 0, 0};
+                    stream.push_back(sp);
+                }
+            }
+
+            size_t pos = 0;
+            while (pos < seg.text.size())
+            {
+                size_t b0 = pos;
+                uint32_t cp = fold_cp_lower(decode_utf8_cp(seg.text, pos));
+                size_t b1 = pos;
+                if (cp == ' ')
+                {
+                    if (!stream.empty() && stream.back().cp != ' ')
+                    {
+                        StreamChar sc = {' ', (int)si, b0, b1};
+                        stream.push_back(sc);
+                    }
+                }
+                else
+                {
+                    StreamChar sc = {cp, (int)si, b0, b1};
+                    stream.push_back(sc);
+                }
+            }
+        }
+
+        if (stream.size() < qcps.size())
+            continue;
+
+        size_t qlen = qcps.size();
+        size_t i = 0;
+        while (i + qlen <= stream.size())
+        {
+            bool ok = true;
+            for (size_t k = 0; k < qlen; k++)
+            {
+                if (stream[i + k].cp != qcps[k])
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok)
+            {
+                i++;
+                continue;
+            }
+
+            // Build exact highlight rects for every segment span covered by [i, i + qlen)
+            ArticleFindMatch match;
+            match.page = (int)pi;
+
+            int cur_seg = -1;
+            size_t span_b0 = 0;
+            size_t span_b1 = 0;
+
+            auto flush_span = [&]() {
+                if (cur_seg < 0 || span_b1 <= span_b0) return;
+                const PageTextSeg &seg = pg.texts[(size_t)cur_seg];
+                if (span_b1 > seg.text.size()) span_b1 = seg.text.size();
+                int prefix_w = (span_b0 > 0)
+                                   ? measure_text(fonts, seg.font, seg.text.substr(0, span_b0))
+                                   : 0;
+                int match_w = (span_b0 == 0 && span_b1 == seg.text.size() && seg.w > 0)
+                                  ? seg.w
+                                  : measure_text(fonts, seg.font, seg.text.substr(span_b0, span_b1 - span_b0));
+                if (match_w < 4) match_w = 4;
+
+                FindHighlightRect hr;
+                hr.x = seg.x + prefix_w - 2;
+                hr.y = seg.y - 1;
+                hr.w = match_w + 4;
+                hr.h = seg.h + 2;
+
+                // Merge adjacent highlight boxes on the same line (e.g. phrase spanning styled spans)
+                if (!match.rects.empty())
+                {
+                    FindHighlightRect &prev_r = match.rects.back();
+                    if (abs(prev_r.y - hr.y) <= 3 &&
+                        hr.x >= prev_r.x - 4 &&
+                        hr.x <= prev_r.x + prev_r.w + 16)
+                    {
+                        int right = std::max(prev_r.x + prev_r.w, hr.x + hr.w);
+                        int bottom = std::max(prev_r.y + prev_r.h, hr.y + hr.h);
+                        prev_r.x = std::min(prev_r.x, hr.x);
+                        prev_r.y = std::min(prev_r.y, hr.y);
+                        prev_r.w = right - prev_r.x;
+                        prev_r.h = bottom - prev_r.y;
+                        cur_seg = -1;
+                        return;
+                    }
+                }
+                match.rects.push_back(hr);
+                cur_seg = -1;
+            };
+
+            for (size_t k = 0; k < qlen; k++)
+            {
+                const StreamChar &sc = stream[i + k];
+                if (sc.seg_idx < 0)
+                {
+                    flush_span();
+                    continue;
+                }
+                if (sc.seg_idx != cur_seg)
+                {
+                    flush_span();
+                    cur_seg = sc.seg_idx;
+                    span_b0 = sc.byte_start;
+                    span_b1 = sc.byte_end;
+                }
+                else
+                {
+                    span_b1 = sc.byte_end;
+                }
+            }
+            flush_span();
+
+            if (!match.rects.empty())
+                out_matches.push_back(match);
+
+            i += qlen;
+        }
+    }
+}
+
 void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
                         bool allow_image_network, bool color_mode,
-                        bool defer_uncached, int *out_pending_count)
+                        bool defer_uncached, int *out_pending_count,
+                        const std::vector<ArticleFindMatch> *find_matches,
+                        int active_find_idx, int current_page_idx)
 {
     if (out_pending_count) *out_pending_count = 0;
 
@@ -1514,6 +1785,31 @@ void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
     {
         const PageRule &r = page.rules[i];
         FillArea(r.x, r.y, r.w, r.h, r.color);
+    }
+
+    // 1b. Find-in-article highlight boxes (drawn behind text so glyphs stay crisp)
+    if (find_matches && current_page_idx >= 0)
+    {
+        for (size_t mi = 0; mi < find_matches->size(); mi++)
+        {
+            const ArticleFindMatch &m = (*find_matches)[mi];
+            if (m.page != current_page_idx) continue;
+            bool is_cur = ((int)mi == active_find_idx);
+            int fill_col = color_mode
+                               ? (is_cur ? 0x00FFBE2E : 0x00FFF088)
+                               : (is_cur ? 0x00C4C4C4 : 0x00E0E0E0);
+            int bd_col = color_mode
+                             ? (is_cur ? 0x00CC4400 : 0x00CCA800)
+                             : (is_cur ? BLACK : 0x00888888);
+            for (size_t ri = 0; ri < m.rects.size(); ri++)
+            {
+                const FindHighlightRect &hr = m.rects[ri];
+                FillArea(hr.x, hr.y, hr.w, hr.h, fill_col);
+                DrawRect(hr.x, hr.y, hr.w, hr.h, bd_col);
+                if (is_cur && hr.w > 4 && hr.h > 4)
+                    DrawRect(hr.x + 1, hr.y + 1, hr.w - 2, hr.h - 2, bd_col);
+            }
+        }
     }
 
     // 2. Images (cached images draw immediately; uncached ones can show a crisp loading placeholder)

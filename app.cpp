@@ -116,6 +116,28 @@ inline int active_panel_flags(bool show_status_bar)
 {
     return show_status_bar ? (PANEL_ENABLED | PANEL_NO_FB_OFFSET) : PANEL_DISABLED;
 }
+
+void refresh_active_find_matches()
+{
+    if (!g_app.find_active || g_app.find_query.empty())
+        return;
+    find_in_paginated_doc(g_app.paginated, g_app.reader_fonts, g_app.find_query, g_app.find_matches);
+    if (g_app.find_matches.empty())
+    {
+        g_app.find_current_idx = -1;
+        return;
+    }
+    int pick = 0;
+    for (size_t i = 0; i < g_app.find_matches.size(); i++)
+    {
+        if (g_app.find_matches[i].page >= g_app.article_page)
+        {
+            pick = (int)i;
+            break;
+        }
+    }
+    g_app.find_current_idx = pick;
+}
 } // namespace
 
 AppContext::AppContext()
@@ -126,6 +148,7 @@ AppContext::AppContext()
       has_article(false), article_page(0), article_saved(false),
       article_from_cache_only(false), partial_flip_count(0),
       citation_popup_open(false),
+      find_active(false), find_current_idx(-1),
       toc_page(0), langs_page(0), goto_target_page(0), langs_for_article(false),
       viewer_bmp(NULL), viewer_gif_playing(true),
       viewer_src_w(0), viewer_src_h(0),
@@ -226,6 +249,7 @@ void handle_orientation_change(int new_orientation)
         if (g_app.article_page > max_p) g_app.article_page = max_p;
 
         storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
+        refresh_active_find_matches();
     }
 
     // Clamp overlay/home list page indices safely in ui_draw_current_screen
@@ -260,6 +284,7 @@ void toggle_collapsible_group(int group_id)
     if (max_p < 0) max_p = 0;
     g_app.article_page = std::min(prev_page, max_p);
     if (g_app.article_page < 0) g_app.article_page = 0;
+    refresh_active_find_matches();
     ui_draw_current_screen(true);
 }
 
@@ -294,6 +319,7 @@ void reload_reader_fonts_and_repaginate()
         g_app.article_page = (int)(progress * max_p + 0.5);
         if (g_app.article_page < 0) g_app.article_page = 0;
         if (g_app.article_page > max_p) g_app.article_page = max_p;
+        refresh_active_find_matches();
     }
 }
 
@@ -374,6 +400,9 @@ void open_article(const std::string &lang, const std::string &title,
     image_memcache_clear();
     g_app.expanded_groups.clear();
     g_app.citation_popup_open = false;
+    g_app.find_active = false;
+    g_app.find_matches.clear();
+    g_app.find_current_idx = -1;
 
     g_app.raw_article = raw;
     g_app.article_saved = is_saved;
@@ -567,6 +596,75 @@ void perform_search(const std::string &query)
     {
         Message(ICON_INFORMATION, "No results", "No Wikipedia articles matched your query.", 2200);
     }
+}
+
+void start_find_in_article(const std::string &query)
+{
+    std::string q = trim_whitespace(query);
+    if (!g_app.has_article || q.empty())
+    {
+        ui_draw_current_screen(true);
+        return;
+    }
+
+    g_app.citation_popup_open = false;
+    g_app.find_active = true;
+    g_app.find_query = q;
+    find_in_paginated_doc(g_app.paginated, g_app.reader_fonts, q, g_app.find_matches);
+
+    if (g_app.find_matches.empty())
+    {
+        g_app.find_current_idx = -1;
+        ui_draw_current_screen(true);
+        Message(ICON_INFORMATION, "Find in article", "No matches found in this article.", 1800);
+        return;
+    }
+
+    // Jump to the first match on or after the current page (wrapping to match 0)
+    int pick = 0;
+    for (size_t i = 0; i < g_app.find_matches.size(); i++)
+    {
+        if (g_app.find_matches[i].page >= g_app.article_page)
+        {
+            pick = (int)i;
+            break;
+        }
+    }
+    g_app.find_current_idx = pick;
+    g_app.article_page = g_app.find_matches[(size_t)pick].page;
+    storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
+    ui_draw_current_screen(true);
+}
+
+void step_find_in_article(int delta)
+{
+    if (!g_app.find_active || g_app.find_matches.empty()) return;
+    g_app.citation_popup_open = false;
+
+    int n = (int)g_app.find_matches.size();
+    int cur = g_app.find_current_idx;
+    if (cur < 0 || cur >= n) cur = 0;
+    int nxt = ((cur + delta) % n + n) % n;
+
+    int prev_page = g_app.article_page;
+    g_app.find_current_idx = nxt;
+    g_app.article_page = g_app.find_matches[(size_t)nxt].page;
+    storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
+
+    bool full = (g_app.article_page != prev_page);
+    if (!full)
+    {
+        g_app.partial_flip_count++;
+        full = (g_app.partial_flip_count % 6 == 0);
+    }
+    ui_draw_current_screen(full);
+}
+
+void clear_find_in_article()
+{
+    g_app.find_active = false;
+    g_app.find_matches.clear();
+    g_app.find_current_idx = -1;
 }
 
 void open_random_article()
