@@ -150,6 +150,18 @@ void ClearTimer(iv_timerproc proc);
 
 int iv_mkdir(const char *path, int mode);
 
+#define LOOKUP_WORD_FOUND_EXACT   2
+#define LOOKUP_WORD_FOUND_SIMILAR 1
+#define LOOKUP_WORD_NOT_FOUND     0
+
+char **EnumDictionaries(void);
+bool OpenDictionary(const char *name);
+void CloseDictionary(void);
+const char *DictionaryOpened(void);
+int LookupWord(const char *what, char **word, char **trans);
+int LookupPrevious(char **word, char **trans);
+int LookupNext(char **word, char **trans);
+
 #ifdef __cplusplus
 }
 #endif

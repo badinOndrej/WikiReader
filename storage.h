@@ -36,6 +36,7 @@ struct AppSettings
     bool color_mode;        // true=RGB color (Kaleido/simulator), false=grayscale
     bool show_status_bar;   // true=show top clock/battery/Wi-Fi bar
     int ref_mode;           // 0=Off, 1=Popups, 2=Full (Popups + References section)
+    std::string dict_name;  // preferred PocketBook dictionary name (empty = auto)
 
     AppSettings()
         : lang("en"), font_size_idx(1), use_serif(true),

@@ -19,7 +19,7 @@
 
 ## 3. Reading Ergonomics & Extras
 - [x] **Find in article**: Search for a word or phrase inside the currently open article and jump between highlighted matches.
-- [ ] **Native PocketBook dictionary lookup**: Long-press a non-link word to look it up via InkView's `OpenDictionaryView()`.
+- [x] **Native PocketBook dictionary lookup**: Long-press a non-link word to look it up via InkView's `OpenDictionaryView()`.
 - [ ] **E-ink refresh cadence**: Make the full-refresh page interval configurable in Settings.
 - [ ] **Home screen discovery feed**: Optional *Featured Article* / *On This Day* card on the Home screen when online.
 - [ ] **Offline `.zim` archive support (future)**: Optional local Kiwix `.zim` reader mode for fully offline Wikipedia without Wi-Fi.

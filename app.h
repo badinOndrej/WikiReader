@@ -128,6 +128,19 @@ struct AppContext
     std::vector<ArticleFindMatch> find_matches;
     int find_current_idx;
 
+    // Native PocketBook dictionary lookup popup state (rendered over STATE_ARTICLE)
+    bool dict_popup_open;
+    bool dict_picker_open;
+    std::string dict_query_word;
+    FindHighlightRect dict_word_rect;
+    std::string dict_headword;
+    std::string dict_definition;
+    int dict_match_status; // LOOKUP_WORD_NOT_FOUND / SIMILAR / EXACT
+    int dict_def_page;
+    int dict_picker_page;
+    std::vector<std::string> dict_available;
+    std::string dict_active_name;
+
     // Navigation history (Back / Forward)
     std::vector<NavEntry> back_stack;
     std::vector<NavEntry> forward_stack;
@@ -182,6 +195,10 @@ void viewer_gif_step(int delta);
 void start_find_in_article(const std::string &query);
 void step_find_in_article(int delta);
 void clear_find_in_article();
+void open_dictionary_for_word(const std::string &word, const FindHighlightRect &rect);
+void dict_step_entry(int delta);
+void dict_select_dictionary(const std::string &name);
+void close_dictionary_popup();
 void refresh_home_lists();
 
 #endif // WIKI_READER_APP_H

@@ -140,6 +140,12 @@ struct ArticleFindMatch
     std::vector<FindHighlightRect> rects;
 };
 
+struct PageWordHit
+{
+    std::string word;
+    FindHighlightRect rect;
+};
+
 struct PaginatedDoc
 {
     std::vector<LayoutPage> pages;
@@ -158,11 +164,15 @@ void find_in_paginated_doc(const PaginatedDoc &doc, const ReaderFonts &fonts,
                            const std::string &query,
                            std::vector<ArticleFindMatch> &out_matches);
 
+bool find_word_at_point(const LayoutPage &page, const ReaderFonts &fonts,
+                        int x, int y, PageWordHit &out_hit);
+
 void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
                         bool allow_image_network, bool color_mode,
                         bool defer_uncached = false, int *out_pending_count = NULL,
                         const std::vector<ArticleFindMatch> *find_matches = NULL,
-                        int active_find_idx = -1, int current_page_idx = -1);
+                        int active_find_idx = -1, int current_page_idx = -1,
+                        const FindHighlightRect *dict_highlight = NULL);
 
 void load_and_render_pending_images(const LayoutPage &page, const ReaderFonts &fonts,
                                     bool color_mode);

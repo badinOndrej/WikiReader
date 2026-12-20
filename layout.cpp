@@ -1606,7 +1606,149 @@ void build_folded_query(const std::string &q, std::vector<uint32_t> &out)
     while (!out.empty() && out.back() == ' ')
         out.pop_back();
 }
+bool is_word_cp(uint32_t cp)
+{
+    if ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9'))
+        return true;
+    if (cp == '\'' || cp == 0x2019 || cp == '-')
+        return true;
+    // Non-ASCII letters (Latin accents, Greek, Cyrillic, CJK, etc.) excluding common punctuation ranges
+    if (cp >= 0x00C0 && cp != 0x00D7 && cp != 0x00F7 &&
+        !(cp >= 0x2000 && cp <= 0x206F) && // General Punctuation
+        !(cp >= 0x2190 && cp <= 0x2BFF) && // Arrows/Math/Box/Symbols
+        !(cp >= 0x3000 && cp <= 0x303F))   // CJK punctuation
+        return true;
+    return false;
+}
+
+bool is_edge_trim_cp(uint32_t cp)
+{
+    return (cp == '\'' || cp == 0x2019 || cp == '-');
+}
 } // namespace
+
+bool find_word_at_point(const LayoutPage &page, const ReaderFonts &fonts,
+                        int x, int y, PageWordHit &out_hit)
+{
+    // 1. Find the text segment under (x, y), allowing gentle touch tolerance
+    int best_seg = -1;
+    int best_dist = 1000000;
+    for (size_t i = 0; i < page.texts.size(); i++)
+    {
+        const PageTextSeg &seg = page.texts[i];
+        if (seg.text.empty() || seg.font == FROLE_CITE) continue;
+        int sx0 = seg.x;
+        int sy0 = seg.y;
+        int sx1 = seg.x + std::max(seg.w, 8);
+        int sy1 = seg.y + std::max(seg.h, 12);
+
+        int dx = 0;
+        if (x < sx0) dx = sx0 - x;
+        else if (x > sx1) dx = x - sx1;
+        int dy = 0;
+        if (y < sy0) dy = sy0 - y;
+        else if (y > sy1) dy = y - sy1;
+
+        if (dx <= 14 && dy <= 14)
+        {
+            int d = dx * dx + dy * dy;
+            if (d < best_dist)
+            {
+                best_dist = d;
+                best_seg = (int)i;
+            }
+        }
+    }
+    if (best_seg < 0)
+        return false;
+
+    const PageTextSeg &seg = page.texts[(size_t)best_seg];
+
+    // 2. Tokenize the segment into words and measure each token's horizontal span
+    struct WordSpan
+    {
+        size_t b0;
+        size_t b1;
+        int wx0;
+        int wx1;
+    };
+    std::vector<WordSpan> spans;
+
+    size_t pos = 0;
+    while (pos < seg.text.size())
+    {
+        size_t start = pos;
+        uint32_t cp = decode_utf8_cp(seg.text, pos);
+        if (!is_word_cp(cp)) continue;
+
+        size_t end = pos;
+        while (pos < seg.text.size())
+        {
+            size_t next_p = pos;
+            uint32_t ncp = decode_utf8_cp(seg.text, next_p);
+            if (!is_word_cp(ncp)) break;
+            pos = next_p;
+            end = pos;
+        }
+
+        // Trim leading/trailing hyphens or apostrophes
+        size_t tb0 = start;
+        while (tb0 < end)
+        {
+            size_t np = tb0;
+            uint32_t c = decode_utf8_cp(seg.text, np);
+            if (!is_edge_trim_cp(c)) break;
+            tb0 = np;
+        }
+        size_t tb1 = end;
+        while (tb1 > tb0)
+        {
+            // Step back one UTF-8 char
+            size_t prev = tb1 - 1;
+            while (prev > tb0 && (((unsigned char)seg.text[prev] & 0xC0) == 0x80))
+                prev--;
+            size_t np = prev;
+            uint32_t c = decode_utf8_cp(seg.text, np);
+            if (!is_edge_trim_cp(c)) break;
+            tb1 = prev;
+        }
+        if (tb1 <= tb0) continue;
+
+        int pre_w = (tb0 > 0) ? measure_text(fonts, seg.font, seg.text.substr(0, tb0)) : 0;
+        int tok_w = measure_text(fonts, seg.font, seg.text.substr(tb0, tb1 - tb0));
+        if (tok_w < 4) tok_w = 4;
+
+        WordSpan ws = {tb0, tb1, seg.x + pre_w, seg.x + pre_w + tok_w};
+        spans.push_back(ws);
+    }
+
+    if (spans.empty())
+        return false;
+
+    int chosen = -1;
+    int best_dx = 1000000;
+    for (size_t i = 0; i < spans.size(); i++)
+    {
+        int dx = 0;
+        if (x < spans[i].wx0) dx = spans[i].wx0 - x;
+        else if (x > spans[i].wx1) dx = x - spans[i].wx1;
+        if (dx < best_dx)
+        {
+            best_dx = dx;
+            chosen = (int)i;
+        }
+    }
+    if (chosen < 0 || best_dx > 28)
+        return false;
+
+    const WordSpan &w = spans[(size_t)chosen];
+    out_hit.word = seg.text.substr(w.b0, w.b1 - w.b0);
+    out_hit.rect.x = w.wx0 - 2;
+    out_hit.rect.y = seg.y - 1;
+    out_hit.rect.w = (w.wx1 - w.wx0) + 4;
+    out_hit.rect.h = seg.h + 2;
+    return !out_hit.word.empty();
+}
 
 void find_in_paginated_doc(const PaginatedDoc &doc, const ReaderFonts &fonts,
                            const std::string &query,
@@ -1776,7 +1918,8 @@ void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
                         bool allow_image_network, bool color_mode,
                         bool defer_uncached, int *out_pending_count,
                         const std::vector<ArticleFindMatch> *find_matches,
-                        int active_find_idx, int current_page_idx)
+                        int active_find_idx, int current_page_idx,
+                        const FindHighlightRect *dict_highlight)
 {
     if (out_pending_count) *out_pending_count = 0;
 
@@ -1810,6 +1953,18 @@ void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
                     DrawRect(hr.x + 1, hr.y + 1, hr.w - 2, hr.h - 2, bd_col);
             }
         }
+    }
+
+    // 1c. Active dictionary lookup word highlight
+    if (dict_highlight && dict_highlight->w > 0 && dict_highlight->h > 0)
+    {
+        int fill_col = color_mode ? 0x00CFE5FF : 0x00D0D0D0;
+        int bd_col = color_mode ? 0x000050DD : BLACK;
+        FillArea(dict_highlight->x, dict_highlight->y, dict_highlight->w, dict_highlight->h, fill_col);
+        DrawRect(dict_highlight->x, dict_highlight->y, dict_highlight->w, dict_highlight->h, bd_col);
+        if (dict_highlight->w > 4 && dict_highlight->h > 4)
+            DrawRect(dict_highlight->x + 1, dict_highlight->y + 1,
+                     dict_highlight->w - 2, dict_highlight->h - 2, bd_col);
     }
 
     // 2. Images (cached images draw immediately; uncached ones can show a crisp loading placeholder)

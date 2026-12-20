@@ -1359,3 +1359,127 @@ void InkViewMain(iv_handler handler)
 }
 
 } // extern "C"
+
+namespace
+{
+struct SimDictEntry
+{
+    const char *word;
+    const char *def;
+};
+
+static const SimDictEntry SIM_EN_ENTRIES[] = {
+    {"algorithm", "<b>algorithm</b> <i>(n.)</i><br>A finite sequence of rigorous instructions, typically used to solve a class of specific problems or to perform a computation."},
+    {"matrix", "<b>matrix</b> <i>(n.)</i><br>1. A rectangular array of numbers, symbols, or expressions arranged in rows and columns.<br>2. An environment or material in which something develops."},
+    {"quantum", "<b>quantum</b> <i>(n.)</i><br>The minimum amount of any physical entity involved in an interaction."},
+    {"wikipedia", "<b>Wikipedia</b> <i>(n.)</i><br>A free online encyclopedia written and maintained by a community of volunteers."}
+};
+static const int SIM_EN_COUNT = (int)(sizeof(SIM_EN_ENTRIES) / sizeof(SIM_EN_ENTRIES[0]));
+
+static const SimDictEntry SIM_CS_ENTRIES[] = {
+    {"algebra", "<b>algebra</b> <i>(ž.)</i><br>Obor matematiky zabývající se algebraickými strukturami, operacemi a rovnicemi."},
+    {"matice", "<b>matice</b> <i>(ž.)</i><br>Obdélníkové schéma čísel nebo jiných prvků uspořádaných do řádků a sloupců."},
+    {"násobení", "<b>násobení</b> <i>(s.)</i><br>Základní aritmetická nebo algebraická operace přiřazující dvěma činitelům jejich součin."}
+};
+static const int SIM_CS_COUNT = (int)(sizeof(SIM_CS_ENTRIES) / sizeof(SIM_CS_ENTRIES[0]));
+
+static char g_sim_dict_name_en[] = "English (Sim)";
+static char g_sim_dict_name_cs[] = "Czech (Sim)";
+static char *g_sim_dict_list[] = {g_sim_dict_name_en, g_sim_dict_name_cs, NULL};
+static int g_sim_dict_active = -1;
+static int g_sim_dict_cursor = 0;
+
+std::string sim_lower_ascii(const char *s)
+{
+    std::string r;
+    if (!s) return r;
+    for (const unsigned char *p = (const unsigned char *)s; *p; ++p)
+        r.push_back((*p >= 'A' && *p <= 'Z') ? (char)(*p + 32) : (char)*p);
+    return r;
+}
+} // namespace
+
+extern "C" {
+
+char **EnumDictionaries(void)
+{
+    return g_sim_dict_list;
+}
+
+bool OpenDictionary(const char *name)
+{
+    if (!name) return false;
+    if (strcmp(name, g_sim_dict_name_en) == 0) { g_sim_dict_active = 0; g_sim_dict_cursor = 0; return true; }
+    if (strcmp(name, g_sim_dict_name_cs) == 0) { g_sim_dict_active = 1; g_sim_dict_cursor = 0; return true; }
+    return false;
+}
+
+void CloseDictionary(void)
+{
+    g_sim_dict_active = -1;
+}
+
+const char *DictionaryOpened(void)
+{
+    if (g_sim_dict_active == 0) return g_sim_dict_name_en;
+    if (g_sim_dict_active == 1) return g_sim_dict_name_cs;
+    return NULL;
+}
+
+int LookupWord(const char *what, char **word, char **trans)
+{
+    if (word) *word = NULL;
+    if (trans) *trans = NULL;
+    if (g_sim_dict_active < 0 || !what || !what[0]) return LOOKUP_WORD_NOT_FOUND;
+
+    const SimDictEntry *arr = (g_sim_dict_active == 1) ? SIM_CS_ENTRIES : SIM_EN_ENTRIES;
+    int cnt = (g_sim_dict_active == 1) ? SIM_CS_COUNT : SIM_EN_COUNT;
+    std::string q = sim_lower_ascii(what);
+
+    for (int i = 0; i < cnt; i++)
+    {
+        if (sim_lower_ascii(arr[i].word) == q)
+        {
+            g_sim_dict_cursor = i;
+            if (word) *word = (char *)arr[i].word;
+            if (trans) *trans = (char *)arr[i].def;
+            return LOOKUP_WORD_FOUND_EXACT;
+        }
+    }
+    for (int i = 0; i < cnt; i++)
+    {
+        std::string w = sim_lower_ascii(arr[i].word);
+        if (w.find(q) == 0 || q.find(w) == 0)
+        {
+            g_sim_dict_cursor = i;
+            if (word) *word = (char *)arr[i].word;
+            if (trans) *trans = (char *)arr[i].def;
+            return LOOKUP_WORD_FOUND_SIMILAR;
+        }
+    }
+    return LOOKUP_WORD_NOT_FOUND;
+}
+
+int LookupPrevious(char **word, char **trans)
+{
+    if (g_sim_dict_active < 0) return LOOKUP_WORD_NOT_FOUND;
+    const SimDictEntry *arr = (g_sim_dict_active == 1) ? SIM_CS_ENTRIES : SIM_EN_ENTRIES;
+    int cnt = (g_sim_dict_active == 1) ? SIM_CS_COUNT : SIM_EN_COUNT;
+    g_sim_dict_cursor = (g_sim_dict_cursor - 1 + cnt) % cnt;
+    if (word) *word = (char *)arr[g_sim_dict_cursor].word;
+    if (trans) *trans = (char *)arr[g_sim_dict_cursor].def;
+    return LOOKUP_WORD_FOUND_EXACT;
+}
+
+int LookupNext(char **word, char **trans)
+{
+    if (g_sim_dict_active < 0) return LOOKUP_WORD_NOT_FOUND;
+    const SimDictEntry *arr = (g_sim_dict_active == 1) ? SIM_CS_ENTRIES : SIM_EN_ENTRIES;
+    int cnt = (g_sim_dict_active == 1) ? SIM_CS_COUNT : SIM_EN_COUNT;
+    g_sim_dict_cursor = (g_sim_dict_cursor + 1) % cnt;
+    if (word) *word = (char *)arr[g_sim_dict_cursor].word;
+    if (trans) *trans = (char *)arr[g_sim_dict_cursor].def;
+    return LOOKUP_WORD_FOUND_EXACT;
+}
+
+} // extern "C"

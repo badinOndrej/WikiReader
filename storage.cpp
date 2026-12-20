@@ -179,6 +179,7 @@ void storage_load_settings(AppSettings &out)
     out.ref_mode = atoi(get_setting("ref_mode", "1").c_str());
     if (out.ref_mode < 0) out.ref_mode = 0;
     if (out.ref_mode > 2) out.ref_mode = 2;
+    out.dict_name = get_setting("dict_name", "");
 }
 
 void storage_save_settings(const AppSettings &s)
@@ -194,6 +195,7 @@ void storage_save_settings(const AppSettings &s)
     set_setting("show_status_bar", s.show_status_bar ? "1" : "0");
     snprintf(buf, sizeof(buf), "%d", s.ref_mode);
     set_setting("ref_mode", buf);
+    set_setting("dict_name", s.dict_name);
 }
 
 bool storage_get_article(const std::string &lang, const std::string &title,

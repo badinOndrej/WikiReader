@@ -149,12 +149,18 @@ AppContext::AppContext()
       article_from_cache_only(false), partial_flip_count(0),
       citation_popup_open(false),
       find_active(false), find_current_idx(-1),
+      dict_popup_open(false), dict_picker_open(false),
+      dict_match_status(0), dict_def_page(0), dict_picker_page(0),
       toc_page(0), langs_page(0), goto_target_page(0), langs_for_article(false),
       viewer_bmp(NULL), viewer_gif_playing(true),
       viewer_src_w(0), viewer_src_h(0),
       viewer_zoomed(false), viewer_pan_x(0.5), viewer_pan_y(0.5)
 {
     memset(kbd_buf, 0, sizeof(kbd_buf));
+    dict_word_rect.x = 0;
+    dict_word_rect.y = 0;
+    dict_word_rect.w = 0;
+    dict_word_rect.h = 0;
 }
 
 void UiMetrics::update(int screen_w, int screen_h, int device_dpi, bool show_status_bar)
@@ -201,6 +207,8 @@ void handle_orientation_change(int new_orientation)
 {
     if (IsInA2Update())
         ExitUpdateA2();
+    g_app.dict_popup_open = false;
+    g_app.dict_picker_open = false;
     SetOrientation(new_orientation);
     SetPanelType(active_panel_flags(g_app.settings.show_status_bar));
 
@@ -261,6 +269,8 @@ void toggle_collapsible_group(int group_id)
 {
     if (!g_app.has_article || group_id <= 0) return;
     g_app.citation_popup_open = false;
+    g_app.dict_popup_open = false;
+    g_app.dict_picker_open = false;
 
     if (g_app.expanded_groups.count(group_id))
         g_app.expanded_groups.erase(group_id);
@@ -291,6 +301,8 @@ void toggle_collapsible_group(int group_id)
 void reload_reader_fonts_and_repaginate()
 {
     g_app.citation_popup_open = false;
+    g_app.dict_popup_open = false;
+    g_app.dict_picker_open = false;
     double progress = 0.0;
     if (g_app.has_article && g_app.paginated.pages.size() > 1)
         progress = (double)g_app.article_page / (double)(g_app.paginated.pages.size() - 1);
@@ -326,6 +338,8 @@ void reload_reader_fonts_and_repaginate()
 void reparse_and_repaginate_current_article()
 {
     g_app.citation_popup_open = false;
+    g_app.dict_popup_open = false;
+    g_app.dict_picker_open = false;
     if (!g_app.has_article) return;
     g_app.expanded_groups.clear();
     parse_wikipedia_article(g_app.raw_article, g_app.parsed_article, g_app.settings.ref_mode);
@@ -400,6 +414,8 @@ void open_article(const std::string &lang, const std::string &title,
     image_memcache_clear();
     g_app.expanded_groups.clear();
     g_app.citation_popup_open = false;
+    g_app.dict_popup_open = false;
+    g_app.dict_picker_open = false;
     g_app.find_active = false;
     g_app.find_matches.clear();
     g_app.find_current_idx = -1;
@@ -608,6 +624,8 @@ void start_find_in_article(const std::string &query)
     }
 
     g_app.citation_popup_open = false;
+    g_app.dict_popup_open = false;
+    g_app.dict_picker_open = false;
     g_app.find_active = true;
     g_app.find_query = q;
     find_in_paginated_doc(g_app.paginated, g_app.reader_fonts, q, g_app.find_matches);
@@ -640,6 +658,8 @@ void step_find_in_article(int delta)
 {
     if (!g_app.find_active || g_app.find_matches.empty()) return;
     g_app.citation_popup_open = false;
+    g_app.dict_popup_open = false;
+    g_app.dict_picker_open = false;
 
     int n = (int)g_app.find_matches.size();
     int cur = g_app.find_current_idx;
@@ -665,6 +685,258 @@ void clear_find_in_article()
     g_app.find_active = false;
     g_app.find_matches.clear();
     g_app.find_current_idx = -1;
+}
+
+namespace
+{
+std::string format_dictionary_translation(const std::string &raw)
+{
+    if (raw.empty()) return "";
+    // Convert common PocketBook dictionary HTML line-break / block tags into newlines
+    std::string s;
+    s.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); )
+    {
+        if (raw[i] == '<')
+        {
+            size_t end = raw.find('>', i + 1);
+            if (end == std::string::npos)
+                break;
+            std::string tag = to_lower_ascii(trim_whitespace(raw.substr(i + 1, end - i - 1)));
+            // Strip attributes from tag name
+            size_t sp = tag.find_first_of(" \t\r\n/");
+            std::string name = (tag.size() > 0 && tag[0] == '/')
+                                   ? tag.substr(0, tag.find_first_of(" \t\r\n", 1))
+                                   : tag.substr(0, sp);
+            if (name == "br" || name == "/p" || name == "/div" || name == "/li" ||
+                name == "/tr" || name == "/dtrn" || name == "/ex" || name == "/k")
+            {
+                if (!s.empty() && s.back() != '\n')
+                    s.push_back('\n');
+            }
+            else if (name == "li")
+            {
+                if (!s.empty() && s.back() != '\n')
+                    s.push_back('\n');
+                s += "• ";
+            }
+            i = end + 1;
+        }
+        else
+        {
+            s.push_back(raw[i]);
+            i++;
+        }
+    }
+
+    s = decode_html_entities(s);
+
+    // Clean each line and collapse >2 consecutive blank lines
+    std::string out;
+    out.reserve(s.size());
+    size_t pos = 0;
+    int empty_run = 0;
+    while (pos <= s.size())
+    {
+        size_t nl = s.find('\n', pos);
+        std::string line = (nl == std::string::npos) ? s.substr(pos) : s.substr(pos, nl - pos);
+        line = collapse_whitespace(line);
+        if (line.empty())
+        {
+            if (!out.empty() && empty_run == 0)
+            {
+                out.push_back('\n');
+                empty_run++;
+            }
+        }
+        else
+        {
+            if (!out.empty())
+                out.push_back('\n');
+            out += line;
+            empty_run = 0;
+        }
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return trim_whitespace(out);
+}
+
+std::string pick_best_dictionary(const std::vector<std::string> &dicts,
+                                 const std::string &preferred,
+                                 const std::string &article_lang)
+{
+    if (dicts.empty()) return "";
+    if (!preferred.empty())
+    {
+        for (size_t i = 0; i < dicts.size(); i++)
+            if (dicts[i] == preferred)
+                return dicts[i];
+    }
+
+    std::string lc = to_lower_ascii(article_lang);
+    auto match_hint = [&](const std::string &name) -> bool {
+        std::string low = to_lower_ascii(name);
+        if (lc == "en") return (low.find("en") != std::string::npos || low.find("english") != std::string::npos ||
+                                low.find("webster") != std::string::npos || low.find("oxford") != std::string::npos);
+        if (lc == "cs") return (low.find("cs") != std::string::npos || low.find("cz") != std::string::npos ||
+                                low.find("czech") != std::string::npos);
+        if (lc == "de") return (low.find("de") != std::string::npos || low.find("german") != std::string::npos ||
+                                low.find("deutsch") != std::string::npos);
+        if (lc == "fr") return (low.find("fr") != std::string::npos || low.find("french") != std::string::npos);
+        if (lc == "es") return (low.find("es") != std::string::npos || low.find("spanish") != std::string::npos);
+        if (lc == "pl") return (low.find("pl") != std::string::npos || low.find("polish") != std::string::npos);
+        if (lc == "sk") return (low.find("sk") != std::string::npos || low.find("slovak") != std::string::npos);
+        if (lc == "uk") return (low.find("uk") != std::string::npos || low.find("ukrain") != std::string::npos);
+        if (lc == "it") return (low.find("it") != std::string::npos || low.find("italian") != std::string::npos);
+        return !lc.empty() && low.find(lc) != std::string::npos;
+    };
+
+    for (size_t i = 0; i < dicts.size(); i++)
+        if (match_hint(dicts[i]))
+            return dicts[i];
+
+    return dicts[0];
+}
+
+void run_dictionary_lookup_current()
+{
+    g_app.dict_headword = g_app.dict_query_word;
+    g_app.dict_definition.clear();
+    g_app.dict_match_status = LOOKUP_WORD_NOT_FOUND;
+    g_app.dict_def_page = 0;
+
+    if (g_app.dict_active_name.empty())
+    {
+        g_app.dict_definition = "No PocketBook dictionaries are installed on this device.\n"
+                                "You can still search this word on Wikipedia below.";
+        return;
+    }
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    const char *opened = DictionaryOpened();
+    if (!opened || g_app.dict_active_name != opened)
+    {
+        if (!OpenDictionary(g_app.dict_active_name.c_str()))
+        {
+            g_app.dict_definition = "Could not open dictionary \"" + g_app.dict_active_name + "\".";
+            return;
+        }
+    }
+
+    char *w_out = NULL;
+    char *t_out = NULL;
+    int res = LookupWord(g_app.dict_query_word.c_str(), &w_out, &t_out);
+
+    // If not an exact match and ASCII uppercase letters exist, also try lowercased query
+    std::string low_q = to_lower_ascii(g_app.dict_query_word);
+    if (res != LOOKUP_WORD_FOUND_EXACT && low_q != g_app.dict_query_word)
+    {
+        char *w2 = NULL;
+        char *t2 = NULL;
+        int res2 = LookupWord(low_q.c_str(), &w2, &t2);
+        if (res2 > res)
+        {
+            res = res2;
+            w_out = w2;
+            t_out = t2;
+        }
+        else if (res != LOOKUP_WORD_NOT_FOUND)
+        {
+            // Restore original cursor if original match was better
+            LookupWord(g_app.dict_query_word.c_str(), &w_out, &t_out);
+        }
+    }
+#pragma GCC diagnostic pop
+
+    g_app.dict_match_status = res;
+    if (res != LOOKUP_WORD_NOT_FOUND && t_out && t_out[0])
+    {
+        if (w_out && w_out[0])
+            g_app.dict_headword = w_out;
+        g_app.dict_definition = format_dictionary_translation(t_out);
+        if (g_app.dict_definition.empty())
+            g_app.dict_definition = trim_whitespace(t_out);
+    }
+    else
+    {
+        g_app.dict_definition = "No definition found for \"" + g_app.dict_query_word +
+                                "\" in " + g_app.dict_active_name + ".";
+    }
+}
+} // namespace
+
+void open_dictionary_for_word(const std::string &word, const FindHighlightRect &rect)
+{
+    std::string w = trim_whitespace(word);
+    if (w.empty()) return;
+
+    g_app.citation_popup_open = false;
+    g_app.dict_popup_open = true;
+    g_app.dict_picker_open = false;
+    g_app.dict_picker_page = 0;
+    g_app.dict_query_word = w;
+    g_app.dict_word_rect = rect;
+
+    g_app.dict_available.clear();
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    char **list = EnumDictionaries();
+#pragma GCC diagnostic pop
+    if (list)
+    {
+        for (int i = 0; list[i] != NULL; i++)
+        {
+            if (list[i][0])
+                g_app.dict_available.push_back(list[i]);
+        }
+    }
+
+    g_app.dict_active_name = pick_best_dictionary(
+        g_app.dict_available, g_app.settings.dict_name, g_app.raw_article.lang);
+
+    run_dictionary_lookup_current();
+    ui_draw_current_screen(false);
+}
+
+void dict_step_entry(int delta)
+{
+    if (!g_app.dict_popup_open || g_app.dict_active_name.empty()) return;
+    char *w_out = NULL;
+    char *t_out = NULL;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    int res = (delta < 0) ? LookupPrevious(&w_out, &t_out) : LookupNext(&w_out, &t_out);
+#pragma GCC diagnostic pop
+    if (res != LOOKUP_WORD_NOT_FOUND && t_out && t_out[0])
+    {
+        g_app.dict_match_status = res;
+        if (w_out && w_out[0])
+            g_app.dict_headword = w_out;
+        g_app.dict_definition = format_dictionary_translation(t_out);
+        if (g_app.dict_definition.empty())
+            g_app.dict_definition = trim_whitespace(t_out);
+        g_app.dict_def_page = 0;
+        ui_draw_current_screen(false);
+    }
+}
+
+void dict_select_dictionary(const std::string &name)
+{
+    if (name.empty()) return;
+    g_app.dict_active_name = name;
+    g_app.settings.dict_name = name;
+    storage_save_settings(g_app.settings);
+    g_app.dict_picker_open = false;
+    run_dictionary_lookup_current();
+    ui_draw_current_screen(false);
+}
+
+void close_dictionary_popup()
+{
+    g_app.dict_popup_open = false;
+    g_app.dict_picker_open = false;
 }
 
 void open_random_article()
@@ -933,6 +1205,10 @@ void shutdown_app()
     if (g_app.font_regular) CloseFont(g_app.font_regular);
     if (g_app.font_small) CloseFont(g_app.font_small);
     storage_close();
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    CloseDictionary();
+#pragma GCC diagnostic pop
     wiki_api_cleanup();
 }
 

@@ -647,6 +647,296 @@ void draw_citation_popup()
     }
 }
 
+struct DictPopupLayout
+{
+    int x, y, w, h;
+    int hdr_h;
+    int close_x, close_y, close_w, close_h;
+    int body_x, body_y, body_w, body_h;
+    int line_h;
+    int lines_per_page;
+    int picker_row_h;
+    int picker_rows_per_page;
+
+    // Footer action buttons
+    int foot_y, foot_h;
+    int prev_x, prev_w;
+    int next_x, next_w;
+    int dict_x, dict_w;
+    int wiki_x, wiki_w;
+
+    // Optional multi-page pager inside popup body
+    bool has_pager;
+    int pg_y, pg_h;
+    int pg_prev_x, pg_prev_w;
+    int pg_lbl_x, pg_lbl_w;
+    int pg_next_x, pg_next_w;
+};
+
+std::vector<std::string> wrap_dict_text(const std::string &text, int max_w)
+{
+    std::vector<std::string> lines;
+    if (text.empty() || max_w < 40) return lines;
+    SetFont(g_app.font_regular, BLACK);
+
+    size_t pos = 0;
+    while (pos <= text.size())
+    {
+        size_t nl = text.find('\n', pos);
+        std::string para = (nl == std::string::npos) ? text.substr(pos) : text.substr(pos, nl - pos);
+        if (para.empty())
+        {
+            lines.push_back("");
+        }
+        else
+        {
+            std::string cur;
+            size_t i = 0;
+            while (i < para.size())
+            {
+                while (i < para.size() && para[i] == ' ') i++;
+                if (i >= para.size()) break;
+                size_t j = i;
+                while (j < para.size() && para[j] != ' ') j++;
+                std::string word = para.substr(i, j - i);
+                i = j;
+
+                std::string cand = cur.empty() ? word : (cur + " " + word);
+                if (StringWidth(cand.c_str()) <= max_w)
+                {
+                    cur = cand;
+                }
+                else
+                {
+                    if (!cur.empty())
+                    {
+                        lines.push_back(cur);
+                        cur.clear();
+                    }
+                    if (StringWidth(word.c_str()) <= max_w)
+                    {
+                        cur = word;
+                    }
+                    else
+                    {
+                        // Break overlong word cleanly on UTF-8 boundaries
+                        size_t wp = 0;
+                        while (wp < word.size())
+                        {
+                            std::string chunk;
+                            while (wp < word.size())
+                            {
+                                size_t np = utf8_next_char(word, wp);
+                                std::string test = chunk + word.substr(wp, np - wp);
+                                if (!chunk.empty() && StringWidth(test.c_str()) > max_w)
+                                    break;
+                                chunk = test;
+                                wp = np;
+                            }
+                            if (wp < word.size())
+                                lines.push_back(chunk);
+                            else
+                                cur = chunk;
+                        }
+                    }
+                }
+            }
+            if (!cur.empty())
+                lines.push_back(cur);
+        }
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return lines;
+}
+
+DictPopupLayout compute_dict_popup_layout(int *out_total_pages = NULL)
+{
+    DictPopupLayout d;
+    memset(&d, 0, sizeof(d));
+
+    int top_bound = g_app.ui.reader_top_bottom() + S(12);
+    int bot_bound = g_app.height - g_app.ui.reader_bot_h - S(12);
+    int avail_h = std::max(S(260), bot_bound - top_bound);
+
+    int pad_x = S(24);
+    d.w = std::min(g_app.width - 2 * pad_x, S(940));
+    d.x = (g_app.width - d.w) / 2;
+
+    // Occupy up to ~48% of reading viewport so the highlighted word & sentence stay visible
+    d.h = std::min(avail_h, std::max(S(320), (avail_h * 48) / 100));
+
+    int word_mid_y = g_app.dict_word_rect.y + g_app.dict_word_rect.h / 2;
+    int view_mid_y = (top_bound + bot_bound) / 2;
+    if (word_mid_y < view_mid_y)
+        d.y = bot_bound - d.h; // word in top half -> anchor popup in bottom half
+    else
+        d.y = top_bound;       // word in bottom half -> anchor popup in top half
+
+    d.hdr_h = S(64);
+    d.close_w = S(96);
+    d.close_h = S(42);
+    d.close_x = d.x + d.w - S(12) - d.close_w;
+    d.close_y = d.y + (d.hdr_h - d.close_h) / 2;
+
+    int inner_pad = S(18);
+    d.body_x = d.x + inner_pad;
+    d.body_y = d.y + d.hdr_h + S(10);
+    d.body_w = d.w - 2 * inner_pad;
+
+    d.foot_h = S(50);
+    d.foot_y = d.y + d.h - d.foot_h - S(12);
+
+    int gap = S(8);
+    int bw = (d.body_w - 3 * gap) / 4;
+    d.prev_x = d.body_x;                  d.prev_w = bw;
+    d.next_x = d.prev_x + bw + gap;       d.next_w = bw;
+    d.dict_x = d.next_x + bw + gap;       d.dict_w = bw;
+    d.wiki_x = d.dict_x + bw + gap;       d.wiki_w = d.body_w - 3 * (bw + gap);
+
+    d.line_h = std::max(22, S(30));
+    d.picker_row_h = std::max(44, S(54));
+
+    int full_body_h = std::max(S(60), d.foot_y - d.body_y - S(10));
+    int pager_reserve = S(48);
+
+    if (g_app.dict_picker_open)
+    {
+        int rows_full = std::max(1, full_body_h / d.picker_row_h);
+        int total_items = (int)g_app.dict_available.size();
+        d.has_pager = (total_items > rows_full);
+        d.body_h = d.has_pager ? std::max(d.picker_row_h, full_body_h - pager_reserve) : full_body_h;
+        d.picker_rows_per_page = std::max(1, d.body_h / d.picker_row_h);
+        int tp = std::max(1, (total_items + d.picker_rows_per_page - 1) / d.picker_rows_per_page);
+        if (out_total_pages) *out_total_pages = tp;
+    }
+    else
+    {
+        std::vector<std::string> lines = wrap_dict_text(g_app.dict_definition, d.body_w);
+        int lpp_full = std::max(1, full_body_h / d.line_h);
+        d.has_pager = ((int)lines.size() > lpp_full);
+        d.body_h = d.has_pager ? std::max(d.line_h, full_body_h - pager_reserve) : full_body_h;
+        d.lines_per_page = std::max(1, d.body_h / d.line_h);
+        int tp = std::max(1, ((int)lines.size() + d.lines_per_page - 1) / d.lines_per_page);
+        if (out_total_pages) *out_total_pages = tp;
+    }
+
+    if (d.has_pager)
+    {
+        d.pg_h = S(38);
+        d.pg_y = d.foot_y - d.pg_h - S(8);
+        d.pg_prev_w = S(92);
+        d.pg_next_w = S(92);
+        d.pg_lbl_w = S(120);
+        int total_pg_w = d.pg_prev_w + d.pg_lbl_w + d.pg_next_w + 2 * gap;
+        int px = d.x + (d.w - total_pg_w) / 2;
+        d.pg_prev_x = px;
+        d.pg_lbl_x = px + d.pg_prev_w + gap;
+        d.pg_next_x = d.pg_lbl_x + d.pg_lbl_w + gap;
+    }
+
+    return d;
+}
+
+void draw_dict_popup()
+{
+    int total_pages = 1;
+    DictPopupLayout d = compute_dict_popup_layout(&total_pages);
+    bool col = g_app.settings.color_mode;
+    int accent = col ? 0x000050CC : BLACK;
+    int hdr_bg = col ? 0x00E6F0FC : 0x00EFEFEF;
+
+    FillArea(d.x - 3, d.y - 3, d.w + 6, d.h + 6, accent);
+    FillArea(d.x, d.y, d.w, d.h, WHITE);
+
+    // Header strip
+    FillArea(d.x, d.y, d.w, d.hdr_h, hdr_bg);
+    FillArea(d.x, d.y + d.hdr_h - 1, d.w, 1, col ? 0x00A8C4E0 : 0x00AAAAAA);
+
+    int title_w = d.close_x - d.x - S(26);
+    if (g_app.dict_picker_open)
+    {
+        SetFont(g_app.font_bold, accent);
+        DrawTextRect(d.x + S(18), d.y, title_w, d.hdr_h,
+                     "Select PocketBook Dictionary", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+    }
+    else
+    {
+        std::string head = g_app.dict_headword.empty() ? g_app.dict_query_word : g_app.dict_headword;
+        if (g_app.dict_match_status == LOOKUP_WORD_FOUND_SIMILAR)
+            head += "  (similar)";
+        SetFont(g_app.font_bold, accent);
+        DrawTextRect(d.x + S(18), d.y + S(4), title_w, d.hdr_h / 2 + S(2),
+                     head.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+
+        std::string sub = g_app.dict_active_name.empty() ? "Dictionary" : g_app.dict_active_name;
+        SetFont(g_app.font_small, 0x00444444);
+        DrawTextRect(d.x + S(18), d.y + d.hdr_h / 2 + S(2), title_w, d.hdr_h / 2 - S(6),
+                     sub.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+    }
+
+    draw_button(d.close_x, d.close_y, d.close_w, d.close_h, "Close", false);
+
+    // Body: either dictionary picker list or wrapped definition page
+    if (g_app.dict_picker_open)
+    {
+        if (g_app.dict_picker_page < 0) g_app.dict_picker_page = 0;
+        if (g_app.dict_picker_page >= total_pages) g_app.dict_picker_page = total_pages - 1;
+
+        int start = g_app.dict_picker_page * d.picker_rows_per_page;
+        int end = std::min((int)g_app.dict_available.size(), start + d.picker_rows_per_page);
+        for (int i = start; i < end; i++)
+        {
+            int ry = d.body_y + (i - start) * d.picker_row_h;
+            bool is_sel = (g_app.dict_available[(size_t)i] == g_app.dict_active_name);
+            if (is_sel)
+                FillArea(d.body_x, ry, d.body_w, d.picker_row_h - 2, col ? 0x00E6F0FC : 0x00E8E8E8);
+            FillArea(d.body_x, ry + d.picker_row_h - 1, d.body_w, 1, 0x00CCCCCC);
+
+            std::string lbl = is_sel ? ("• " + g_app.dict_available[(size_t)i]) : g_app.dict_available[(size_t)i];
+            SetFont(is_sel ? g_app.font_bold : g_app.font_regular, is_sel ? accent : BLACK);
+            DrawTextRect(d.body_x + S(10), ry, d.body_w - S(20), d.picker_row_h - 2,
+                         lbl.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+        }
+    }
+    else
+    {
+        std::vector<std::string> lines = wrap_dict_text(g_app.dict_definition, d.body_w);
+        if (g_app.dict_def_page < 0) g_app.dict_def_page = 0;
+        if (g_app.dict_def_page >= total_pages) g_app.dict_def_page = total_pages - 1;
+
+        int start = g_app.dict_def_page * d.lines_per_page;
+        int end = std::min((int)lines.size(), start + d.lines_per_page);
+        SetFont(g_app.font_regular, BLACK);
+        for (int i = start; i < end; i++)
+        {
+            int ly = d.body_y + (i - start) * d.line_h;
+            if (!lines[(size_t)i].empty())
+                DrawString(d.body_x, ly, lines[(size_t)i].c_str());
+        }
+    }
+
+    if (d.has_pager)
+    {
+        int cur_p = g_app.dict_picker_open ? g_app.dict_picker_page : g_app.dict_def_page;
+        draw_button(d.pg_prev_x, d.pg_y, d.pg_prev_w, d.pg_h, "Pg <", false, cur_p <= 0);
+        draw_button(d.pg_next_x, d.pg_y, d.pg_next_w, d.pg_h, "Pg >", false, cur_p >= total_pages - 1);
+        char pbuf[32];
+        snprintf(pbuf, sizeof(pbuf), "%d / %d", cur_p + 1, total_pages);
+        SetFont(g_app.font_small, 0x00444444);
+        DrawTextRect(d.pg_lbl_x, d.pg_y, d.pg_lbl_w, d.pg_h, pbuf, ALIGN_CENTER | VALIGN_MIDDLE);
+    }
+
+    // Footer buttons
+    bool has_dict = !g_app.dict_active_name.empty();
+    bool multi_dict = g_app.dict_available.size() > 1;
+    draw_button(d.prev_x, d.foot_y, d.prev_w, d.foot_h, "< Word", false, !has_dict || g_app.dict_picker_open);
+    draw_button(d.next_x, d.foot_y, d.next_w, d.foot_h, "Word >", false, !has_dict || g_app.dict_picker_open);
+    draw_button(d.dict_x, d.foot_y, d.dict_w, d.foot_h,
+                g_app.dict_picker_open ? "Back" : "Dict", g_app.dict_picker_open, !multi_dict);
+    draw_button(d.wiki_x, d.foot_y, d.wiki_w, d.foot_h, "Wiki", false);
+}
+
 struct FindBarLayout
 {
     int bar_y, bar_h;
@@ -737,7 +1027,8 @@ int draw_article_screen()
         render_layout_page(g_app.paginated.pages[(size_t)p], g_app.reader_fonts,
                            false, g_app.settings.color_mode, true, &pending_images,
                            g_app.find_active ? &g_app.find_matches : NULL,
-                           g_app.find_active ? g_app.find_current_idx : -1, p);
+                           g_app.find_active ? g_app.find_current_idx : -1, p,
+                           g_app.dict_popup_open ? &g_app.dict_word_rect : NULL);
     }
 
     // 3. Reader Bottom Bar (or active Find-in-article bar)
@@ -808,6 +1099,8 @@ int draw_article_screen()
 
     if (g_app.citation_popup_open)
         draw_citation_popup();
+    else if (g_app.dict_popup_open)
+        draw_dict_popup();
 
     return pending_images;
 }
@@ -1735,6 +2028,93 @@ void handle_article_tap(int x, int y)
         return;
     }
 
+    // Active dictionary lookup popup captures taps
+    if (g_app.dict_popup_open)
+    {
+        int total_pages = 1;
+        DictPopupLayout d = compute_dict_popup_layout(&total_pages);
+        auto in_r = [](int px, int py, int rx, int ry, int rw, int rh) {
+            return px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
+        };
+
+        if (in_r(x, y, d.close_x - S(6), d.close_y - S(6), d.close_w + S(12), d.close_h + S(12)))
+        {
+            close_dictionary_popup();
+            ui_draw_current_screen(false);
+            return;
+        }
+        if (d.has_pager)
+        {
+            if (in_r(x, y, d.pg_prev_x, d.pg_y, d.pg_prev_w, d.pg_h))
+            {
+                int &cur_p = g_app.dict_picker_open ? g_app.dict_picker_page : g_app.dict_def_page;
+                if (cur_p > 0)
+                {
+                    cur_p--;
+                    ui_draw_current_screen(false);
+                }
+                return;
+            }
+            if (in_r(x, y, d.pg_next_x, d.pg_y, d.pg_next_w, d.pg_h))
+            {
+                int &cur_p = g_app.dict_picker_open ? g_app.dict_picker_page : g_app.dict_def_page;
+                if (cur_p + 1 < total_pages)
+                {
+                    cur_p++;
+                    ui_draw_current_screen(false);
+                }
+                return;
+            }
+        }
+        if (g_app.dict_picker_open &&
+            in_r(x, y, d.body_x, d.body_y, d.body_w, d.body_h))
+        {
+            int row = (y - d.body_y) / d.picker_row_h;
+            int idx = g_app.dict_picker_page * d.picker_rows_per_page + row;
+            if (row >= 0 && idx >= 0 && idx < (int)g_app.dict_available.size())
+            {
+                dict_select_dictionary(g_app.dict_available[(size_t)idx]);
+            }
+            return;
+        }
+        if (in_r(x, y, d.prev_x, d.foot_y, d.prev_w, d.foot_h))
+        {
+            if (!g_app.dict_picker_open)
+                dict_step_entry(-1);
+            return;
+        }
+        if (in_r(x, y, d.next_x, d.foot_y, d.next_w, d.foot_h))
+        {
+            if (!g_app.dict_picker_open)
+                dict_step_entry(1);
+            return;
+        }
+        if (in_r(x, y, d.dict_x, d.foot_y, d.dict_w, d.foot_h))
+        {
+            if (g_app.dict_available.size() > 1)
+            {
+                g_app.dict_picker_open = !g_app.dict_picker_open;
+                g_app.dict_picker_page = 0;
+                ui_draw_current_screen(false);
+            }
+            return;
+        }
+        if (in_r(x, y, d.wiki_x, d.foot_y, d.wiki_w, d.foot_h))
+        {
+            std::string q = g_app.dict_headword.empty() ? g_app.dict_query_word : g_app.dict_headword;
+            close_dictionary_popup();
+            perform_search(q);
+            return;
+        }
+        // Tap outside popup card dismisses it cleanly
+        if (!in_r(x, y, d.x, d.y, d.w, d.h))
+        {
+            close_dictionary_popup();
+            ui_draw_current_screen(false);
+        }
+        return;
+    }
+
     int rtop_end = g_app.ui.reader_top_bottom();
     int rbot = g_app.ui.reader_bot_h;
 
@@ -2531,8 +2911,22 @@ void ui_handle_long_press(int x, int y)
             }
             ui_draw_current_screen(true);
         }
+        return;
     }
-    (void)x;
+
+    // Long-press on a word in Article view opens native PocketBook dictionary lookup
+    if (g_app.state == STATE_ARTICLE && g_app.has_article &&
+        !g_app.citation_popup_open && !g_app.dict_popup_open &&
+        y >= g_app.ui.reader_top_bottom() && y < g_app.height - g_app.ui.reader_bot_h &&
+        g_app.article_page >= 0 && g_app.article_page < (int)g_app.paginated.pages.size())
+    {
+        const LayoutPage &pg = g_app.paginated.pages[(size_t)g_app.article_page];
+        PageWordHit hit;
+        if (find_word_at_point(pg, g_app.reader_fonts, x, y, hit))
+        {
+            open_dictionary_for_word(hit.word, hit.rect);
+        }
+    }
 }
 
 void ui_handle_prev_key()
@@ -2542,6 +2936,16 @@ void ui_handle_prev_key()
         if (g_app.citation_popup_open)
         {
             g_app.citation_popup_open = false;
+            ui_draw_current_screen(false);
+            return;
+        }
+        if (g_app.dict_popup_open)
+        {
+            int &cur_p = g_app.dict_picker_open ? g_app.dict_picker_page : g_app.dict_def_page;
+            if (cur_p > 0)
+                cur_p--;
+            else
+                close_dictionary_popup();
             ui_draw_current_screen(false);
             return;
         }
@@ -2599,6 +3003,18 @@ void ui_handle_next_key()
         if (g_app.citation_popup_open)
         {
             g_app.citation_popup_open = false;
+            ui_draw_current_screen(false);
+            return;
+        }
+        if (g_app.dict_popup_open)
+        {
+            int total_pages = 1;
+            compute_dict_popup_layout(&total_pages);
+            int &cur_p = g_app.dict_picker_open ? g_app.dict_picker_page : g_app.dict_def_page;
+            if (cur_p + 1 < total_pages)
+                cur_p++;
+            else
+                close_dictionary_popup();
             ui_draw_current_screen(false);
             return;
         }
@@ -2680,6 +3096,15 @@ void ui_handle_back_key()
         if (g_app.citation_popup_open)
         {
             g_app.citation_popup_open = false;
+            ui_draw_current_screen(false);
+            return;
+        }
+        if (g_app.dict_popup_open)
+        {
+            if (g_app.dict_picker_open)
+                g_app.dict_picker_open = false;
+            else
+                close_dictionary_popup();
             ui_draw_current_screen(false);
             return;
         }
