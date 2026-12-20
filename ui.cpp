@@ -2866,17 +2866,6 @@ void handle_image_viewer_tap(int x, int y)
             rebuild_image_viewer_bitmap();
             ui_draw_current_screen(true);
         }
-        else
-        {
-            // Shift pan smoothly toward the tapped point
-            g_app.viewer_pan_x += (rx - 0.5) * 0.65;
-            g_app.viewer_pan_y += (ry - 0.5) * 0.65;
-            if (g_app.viewer_pan_x < 0.0) g_app.viewer_pan_x = 0.0;
-            if (g_app.viewer_pan_x > 1.0) g_app.viewer_pan_x = 1.0;
-            if (g_app.viewer_pan_y < 0.0) g_app.viewer_pan_y = 0.0;
-            if (g_app.viewer_pan_y > 1.0) g_app.viewer_pan_y = 1.0;
-            ui_draw_current_screen(false);
-        }
     }
 }
 
@@ -3371,7 +3360,7 @@ void ui_refresh_image_viewer_frame(bool fast_a2)
 #ifndef WIKI_SIMULATOR
     if (fast_a2)
     {
-        // Fast Dynamic A2 animation update on PocketBook e-ink (matching pbdoom):
+        // Fast Dynamic A2 animation/pan update on PocketBook e-ink (matching pbdoom):
         // update ONLY the image viewport without stalling on a second header refresh.
         draw_image_viewer_viewport(vx, vy, vw, vh);
         DynamicUpdateA2(vx, vy, vw, vh);
@@ -3384,6 +3373,41 @@ void ui_refresh_image_viewer_frame(bool fast_a2)
     PartialUpdate(0, g_app.ui.header_top(), g_app.width, g_app.ui.header_h);
     draw_image_viewer_viewport(vx, vy, vw, vh);
     PartialUpdate(vx, vy, vw, vh);
+}
+
+bool ui_apply_image_viewer_drag(double start_pan_x, double start_pan_y, int dx, int dy)
+{
+    if (g_app.state != STATE_IMAGE_VIEW || !g_app.viewer_zoomed)
+        return false;
+    const ibitmap *b = current_viewer_bitmap();
+    if (!b) return false;
+
+    int cap_h = g_app.viewer_img_caption.empty() ? 0 : S(132);
+    int pad = S(16);
+    int area_w = std::max(120, g_app.width - 2 * pad);
+    int area_h = std::max(120, g_app.height - g_app.ui.header_bottom() - cap_h - 2 * pad);
+    int vis_w = std::min(area_w, (int)b->width);
+    int vis_h = std::min(area_h, (int)b->height);
+    int max_sx = std::max(0, (int)b->width - vis_w);
+    int max_sy = std::max(0, (int)b->height - vis_h);
+
+    double nx = start_pan_x;
+    double ny = start_pan_y;
+    if (max_sx > 0)
+        nx -= (double)dx / (double)max_sx;
+    if (max_sy > 0)
+        ny -= (double)dy / (double)max_sy;
+
+    if (nx < 0.0) nx = 0.0;
+    if (nx > 1.0) nx = 1.0;
+    if (ny < 0.0) ny = 0.0;
+    if (ny > 1.0) ny = 1.0;
+
+    bool changed = (std::abs(nx - g_app.viewer_pan_x) > 1e-4 ||
+                    std::abs(ny - g_app.viewer_pan_y) > 1e-4);
+    g_app.viewer_pan_x = nx;
+    g_app.viewer_pan_y = ny;
+    return changed;
 }
 
 void ui_handle_tap(int x, int y)

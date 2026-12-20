@@ -20,6 +20,21 @@ int g_down_x = 0;
 int g_down_y = 0;
 bool g_suppress_next_up = false;
 
+bool g_viewer_drag_armed = false;
+bool g_viewer_dragging = false;
+double g_drag_start_pan_x = 0.5;
+double g_drag_start_pan_y = 0.5;
+int g_drag_last_draw_x = 0;
+int g_drag_last_draw_y = 0;
+uint64_t g_drag_last_draw_ms = 0;
+
+uint64_t monotonic_ms()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
 ifont *open_ui_font(const char *primary, const char *fallback, int size)
 {
     ifont *f = OpenFont(primary, size, 1);
@@ -1336,17 +1351,108 @@ int main_handler(int event_type, int param_one, int param_two)
         g_down_x = param_one;
         g_down_y = param_two;
         g_suppress_next_up = false;
+        g_viewer_dragging = false;
+        g_viewer_drag_armed = (g_app.state == STATE_IMAGE_VIEW &&
+                               g_app.viewer_zoomed &&
+                               param_two >= g_app.ui.header_bottom());
+        if (g_viewer_drag_armed)
+        {
+            g_drag_start_pan_x = g_app.viewer_pan_x;
+            g_drag_start_pan_y = g_app.viewer_pan_y;
+            g_drag_last_draw_x = param_one;
+            g_drag_last_draw_y = param_two;
+            g_drag_last_draw_ms = 0;
+        }
+        break;
+
+    case EVT_POINTERMOVE:
+#ifdef EVT_POINTERDRAG
+    case EVT_POINTERDRAG:
+#endif
+        if (g_pointer_down && g_viewer_drag_armed &&
+            g_app.state == STATE_IMAGE_VIEW && g_app.viewer_zoomed)
+        {
+            int dx = param_one - g_down_x;
+            int dy = param_two - g_down_y;
+            int deadzone = g_app.ui.sc(12);
+            if (!g_viewer_dragging && (abs(dx) >= deadzone || abs(dy) >= deadzone))
+                g_viewer_dragging = true;
+
+            if (g_viewer_dragging)
+            {
+                if (ui_apply_image_viewer_drag(g_drag_start_pan_x, g_drag_start_pan_y, dx, dy))
+                {
+                    uint64_t now = monotonic_ms();
+                    int step_px = g_app.ui.sc(10);
+                    int moved_since_draw = abs(param_one - g_drag_last_draw_x) + abs(param_two - g_drag_last_draw_y);
+                    uint64_t min_interval =
+#ifdef WIKI_SIMULATOR
+                        24ULL;
+#else
+                        95ULL;
+#endif
+                    if (g_drag_last_draw_ms == 0 ||
+                        (moved_since_draw >= step_px && now - g_drag_last_draw_ms >= min_interval))
+                    {
+                        g_drag_last_draw_x = param_one;
+                        g_drag_last_draw_y = param_two;
+                        g_drag_last_draw_ms = now;
+                        ui_refresh_image_viewer_frame(true);
+                    }
+                }
+            }
+        }
         break;
 
     case EVT_POINTERLONG:
+        if (g_viewer_dragging)
+            break;
         g_suppress_next_up = true;
         ui_handle_long_press(param_one, param_two);
         break;
+
+#ifdef EVT_POINTERCANCEL
+    case EVT_POINTERCANCEL:
+        if (g_viewer_dragging)
+        {
+            g_viewer_dragging = false;
+            g_viewer_drag_armed = false;
+            g_pointer_down = false;
+            bool playing_gif = (g_app.viewer_gif.is_open() &&
+                                g_app.viewer_gif.frame_count() > 1 &&
+                                g_app.viewer_gif_playing);
+            if (!playing_gif && IsInA2Update())
+                ExitUpdateA2();
+            ui_refresh_image_viewer_frame(playing_gif);
+        }
+        else
+        {
+            g_pointer_down = false;
+            g_viewer_drag_armed = false;
+        }
+        break;
+#endif
 
     case EVT_POINTERUP:
         if (g_pointer_down)
         {
             g_pointer_down = false;
+            if (g_viewer_dragging)
+            {
+                int dx = param_one - g_down_x;
+                int dy = param_two - g_down_y;
+                ui_apply_image_viewer_drag(g_drag_start_pan_x, g_drag_start_pan_y, dx, dy);
+                g_viewer_dragging = false;
+                g_viewer_drag_armed = false;
+                bool playing_gif = (g_app.viewer_gif.is_open() &&
+                                    g_app.viewer_gif.frame_count() > 1 &&
+                                    g_app.viewer_gif_playing);
+                if (!playing_gif && IsInA2Update())
+                    ExitUpdateA2();
+                ui_refresh_image_viewer_frame(playing_gif);
+                break;
+            }
+            g_viewer_drag_armed = false;
             if (g_suppress_next_up)
             {
                 g_suppress_next_up = false;

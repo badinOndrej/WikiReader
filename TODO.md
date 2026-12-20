@@ -25,4 +25,4 @@
 - [ ] **Offline `.zim` archive support (future)**: Optional local Kiwix `.zim` reader mode for fully offline Wikipedia without Wi-Fi.
 - [x] **UI language**: Ability to change the UI language from the settings, not just articles
 - [x] **Clear search field**: Option to clear the search field for a new search
-- [ ] **Image viewer slide to pan**: In zoomed-in mode in full-screen image viewer, sliding, rather than tapping, pans the image preview
+- [x] **Image viewer slide to pan**: In zoomed-in mode in full-screen image viewer, sliding, rather than tapping, pans the image preview
