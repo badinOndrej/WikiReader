@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <set>
 
 AppContext g_app;
@@ -145,6 +146,7 @@ AppContext::AppContext()
       font_title(NULL), font_bold(NULL), font_regular(NULL), font_small(NULL),
       state(STATE_HOME), return_state(STATE_HOME),
       home_tab(TAB_SAVED), home_page(0),
+      discovery_loaded(false),
       has_article(false), article_page(0), article_saved(false),
       article_from_cache_only(false), partial_flip_count(0),
       citation_popup_open(false),
@@ -960,6 +962,85 @@ void open_random_article()
     open_article(g_app.settings.lang, title, true, false);
 }
 
+void discovery_startup_timer_cb()
+{
+    if (g_app.state == STATE_HOME && g_app.settings.show_discovery)
+        load_discovery_feed_if_needed(false, true);
+}
+
+void load_discovery_feed_if_needed(bool force_refresh, bool redraw_if_changed)
+{
+    if (!g_app.settings.show_discovery)
+    {
+        g_app.discovery_loaded = false;
+        g_app.discovery_feed = WikiDiscoveryFeed();
+        return;
+    }
+
+    time_t now = time(NULL);
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+    char date_key[32];
+    snprintf(date_key, sizeof(date_key), "%04d-%02d-%02d",
+             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
+
+    std::string lc = sanitize_lang_code(g_app.settings.lang);
+    if (!force_refresh && g_app.discovery_loaded &&
+        g_app.discovery_feed.lang == lc && g_app.discovery_feed.date_key == date_key)
+    {
+        return;
+    }
+
+    // 1. Try today's cached feed from SQLite first (instant & works offline)
+    if (!force_refresh)
+    {
+        std::string cached_json;
+        if (storage_get_discovery_cache(lc, date_key, cached_json))
+        {
+            WikiDiscoveryFeed parsed;
+            if (parse_wiki_discovery_json(lc, date_key, cached_json, parsed))
+            {
+                g_app.discovery_feed = parsed;
+                g_app.discovery_loaded = true;
+                if (redraw_if_changed && g_app.state == STATE_HOME)
+                    ui_draw_current_screen(false);
+                return;
+            }
+        }
+    }
+
+    // 2. Fetch live only if already online (unless user explicitly tapped Refresh / Load)
+    if (force_refresh)
+        ui_show_status_banner("Loading today's Wikipedia feed (" + to_upper_ascii(lc) + ")...");
+
+    WikiDiscoveryFeed feed;
+    std::string raw_json;
+    std::string err;
+    if (wiki_fetch_discovery_feed(lc, feed, &raw_json, force_refresh, &err))
+    {
+        storage_put_discovery_cache(lc, date_key, raw_json);
+        g_app.discovery_feed = feed;
+        g_app.discovery_loaded = true;
+        if (redraw_if_changed && g_app.state == STATE_HOME)
+            ui_draw_current_screen(true);
+    }
+    else
+    {
+        if (g_app.discovery_feed.lang != lc)
+        {
+            g_app.discovery_loaded = false;
+            g_app.discovery_feed = WikiDiscoveryFeed();
+        }
+        if (force_refresh)
+        {
+            if (g_app.state == STATE_HOME)
+                ui_draw_current_screen(true);
+            Message(ICON_INFORMATION, "Discovery feed unavailable",
+                    err.empty() ? "Could not load today's feed." : err.c_str(), 2200);
+        }
+    }
+}
+
 void init_app()
 {
     wiki_api_init();
@@ -979,11 +1060,33 @@ void init_app()
 
     open_reader_fonts(g_app.reader_fonts, g_app.settings.font_size_idx, g_app.settings.use_serif, g_app.ui.scale);
 
+    // Hydrate today's discovery feed from SQLite cache synchronously (0 ms, no network)
+    if (g_app.settings.show_discovery)
+    {
+        time_t now = time(NULL);
+        struct tm tmv;
+        localtime_r(&now, &tmv);
+        char dk[32];
+        snprintf(dk, sizeof(dk), "%04d-%02d-%02d", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
+        std::string cached_json;
+        if (storage_get_discovery_cache(g_app.settings.lang, dk, cached_json))
+        {
+            WikiDiscoveryFeed parsed;
+            if (parse_wiki_discovery_json(g_app.settings.lang, dk, cached_json, parsed))
+            {
+                g_app.discovery_feed = parsed;
+                g_app.discovery_loaded = true;
+            }
+        }
+    }
+
     refresh_home_lists();
     g_app.home_tab = g_app.saved_list.empty() ? TAB_SEARCH : TAB_SAVED;
     g_app.state = STATE_HOME;
 
     ui_draw_current_screen(true);
+    if (g_app.settings.show_discovery && !g_app.discovery_loaded)
+        SetWeakTimer("wiki_discovery_init", discovery_startup_timer_cb, 150);
 #ifdef WIKI_SIMULATOR
     SetWeakTimer("wiki_status_tick", status_bar_timer_cb, 30000);
 #endif
@@ -1196,6 +1299,7 @@ void open_image_viewer(const std::string &url, const std::string &caption)
 
 void shutdown_app()
 {
+    ClearTimer(discovery_startup_timer_cb);
 #ifdef WIKI_SIMULATOR
     ClearTimer(status_bar_timer_cb);
 #endif

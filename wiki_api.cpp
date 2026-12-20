@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 namespace
 {
@@ -69,11 +70,26 @@ void configure_common_curl(CURL *curl, long timeout_sec)
         curl_easy_setopt(curl, CURLOPT_CAINFO, ca.c_str());
 }
 
-bool http_get_string(const std::string &url, std::string &out_body, std::string *err_out)
+bool http_get_string(const std::string &url, std::string &out_body, std::string *err_out,
+                     bool allow_connect = true, long timeout_sec = 25L)
 {
     out_body.clear();
-    if (!wiki_ensure_network(err_out))
-        return false;
+    if (allow_connect)
+    {
+        if (!wiki_ensure_network(err_out))
+            return false;
+    }
+    else
+    {
+#ifndef WIKI_SIMULATOR
+        iv_netinfo *ni = NetInfo();
+        if (!ni || !ni->connected)
+        {
+            if (err_out) *err_out = "Offline";
+            return false;
+        }
+#endif
+    }
 
     CURL *curl = curl_easy_init();
     if (!curl)
@@ -82,7 +98,7 @@ bool http_get_string(const std::string &url, std::string &out_body, std::string 
         return false;
     }
 
-    configure_common_curl(curl, 25L);
+    configure_common_curl(curl, timeout_sec);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_string);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &out_body);
@@ -595,4 +611,237 @@ void deserialize_langlinks_json(const std::string &json_str, std::vector<WikiLan
         if (!l.lang.empty() && !l.title.empty())
             out.push_back(l);
     }
+}
+
+namespace
+{
+bool is_ignored_discovery_title(const std::string &canonical)
+{
+    if (canonical.empty()) return true;
+    if (canonical.find(':') != std::string::npos) return true; // Special:, Wikipedia:, File:, etc.
+    std::string low = to_lower_ascii(canonical);
+    std::replace(low.begin(), low.end(), '_', ' ');
+    if (low == "main page" || low == "hlavní strana" || low == "hauptseite" ||
+        low == "accueil principal" || low == "strona główna" || low == "pagina principale")
+        return true;
+    return false;
+}
+
+void extract_rest_page_titles(const JsonValue &obj, std::string &canonical, std::string &display)
+{
+    canonical.clear();
+    display.clear();
+    const JsonValue *titles = obj.get("titles");
+    if (titles && titles->is_object())
+    {
+        canonical = titles->get_string("canonical");
+        display = titles->get_string("normalized");
+    }
+    if (canonical.empty())
+        canonical = obj.get_string("title");
+    if (display.empty())
+    {
+        std::string dt = obj.get_string("displaytitle");
+        if (!dt.empty())
+            display = collapse_whitespace(decode_html_entities(strip_html_tags(dt)));
+    }
+    if (display.empty())
+    {
+        display = canonical;
+        std::replace(display.begin(), display.end(), '_', ' ');
+    }
+    canonical = normalize_wiki_title(canonical);
+}
+} // namespace
+
+bool parse_wiki_discovery_json(const std::string &lang, const std::string &date_key,
+                               const std::string &body, WikiDiscoveryFeed &out)
+{
+    out = WikiDiscoveryFeed();
+    out.lang = sanitize_lang_code(lang);
+    out.date_key = date_key;
+
+    JsonValue root;
+    if (!json_parse(body, root) || !root.is_object())
+        return false;
+
+    std::string used_featured_title;
+
+    // 1. Today's Featured Article (tfa)
+    const JsonValue *tfa = root.get("tfa");
+    if (tfa && tfa->is_object())
+    {
+        std::string canon, disp;
+        extract_rest_page_titles(*tfa, canon, disp);
+        std::string ext = collapse_whitespace(tfa->get_string("extract"));
+        if (!canon.empty() && !is_ignored_discovery_title(canon))
+        {
+            out.has_featured = true;
+            out.featured.label = "Featured Article";
+            out.featured.title = canon;
+            out.featured.display_title = disp;
+            out.featured.extract = ext;
+            used_featured_title = canon;
+        }
+    }
+
+    // 1b. Fallback to top Popular Today article from mostread (e.g. for wikis without TFA)
+    const JsonValue *mostread = root.get("mostread");
+    const JsonValue *mr_articles = (mostread && mostread->is_object()) ? mostread->get("articles") : NULL;
+    if (!out.has_featured && mr_articles && mr_articles->is_array())
+    {
+        for (size_t i = 0; i < mr_articles->arr_val.size(); i++)
+        {
+            const JsonValue &a = mr_articles->arr_val[i];
+            if (!a.is_object()) continue;
+            std::string canon, disp;
+            extract_rest_page_titles(a, canon, disp);
+            if (is_ignored_discovery_title(canon)) continue;
+            std::string ext = collapse_whitespace(a.get_string("extract"));
+            if (ext.empty()) continue;
+
+            out.has_featured = true;
+            out.featured.label = "Popular Today";
+            out.featured.title = canon;
+            out.featured.display_title = disp;
+            out.featured.extract = ext;
+            used_featured_title = canon;
+            break;
+        }
+    }
+
+    // 2. On This Day (onthisday[])
+    const JsonValue *otd = root.get("onthisday");
+    if (otd && otd->is_array())
+    {
+        out.secondary_label = "On This Day";
+        for (size_t i = 0; i < otd->arr_val.size() && out.on_this_day.size() < 3; i++)
+        {
+            const JsonValue &ev = otd->arr_val[i];
+            if (!ev.is_object()) continue;
+            std::string txt = collapse_whitespace(ev.get_string("text"));
+            if (txt.empty()) continue;
+
+            WikiOnThisDayItem item;
+            item.year = ev.get_int("year", 0);
+            item.text = txt;
+
+            const JsonValue *pages = ev.get("pages");
+            if (pages && pages->is_array())
+            {
+                for (size_t pi = 0; pi < pages->arr_val.size(); pi++)
+                {
+                    if (!pages->arr_val[pi].is_object()) continue;
+                    std::string canon, disp;
+                    extract_rest_page_titles(pages->arr_val[pi], canon, disp);
+                    if (!is_ignored_discovery_title(canon))
+                    {
+                        item.article_title = canon;
+                        item.article_display_title = disp;
+                        break;
+                    }
+                }
+            }
+            if (!item.article_title.empty())
+                out.on_this_day.push_back(item);
+        }
+    }
+
+    // 2b. Fallback to In the News (news[]) if On This Day isn't published for this language
+    if (out.on_this_day.empty())
+    {
+        const JsonValue *news = root.get("news");
+        if (news && news->is_array())
+        {
+            out.secondary_label = "In the News";
+            for (size_t i = 0; i < news->arr_val.size() && out.on_this_day.size() < 3; i++)
+            {
+                const JsonValue &nv = news->arr_val[i];
+                if (!nv.is_object()) continue;
+                std::string story = collapse_whitespace(decode_html_entities(strip_html_tags(nv.get_string("story"))));
+                if (story.empty()) continue;
+
+                WikiOnThisDayItem item;
+                item.year = 0;
+                item.text = story;
+
+                const JsonValue *links = nv.get("links");
+                if (links && links->is_array())
+                {
+                    for (size_t li = 0; li < links->arr_val.size(); li++)
+                    {
+                        if (!links->arr_val[li].is_object()) continue;
+                        std::string canon, disp;
+                        extract_rest_page_titles(links->arr_val[li], canon, disp);
+                        if (!is_ignored_discovery_title(canon))
+                        {
+                            item.article_title = canon;
+                            item.article_display_title = disp;
+                            break;
+                        }
+                    }
+                }
+                if (!item.article_title.empty())
+                    out.on_this_day.push_back(item);
+            }
+        }
+    }
+
+    // 2c. Final fallback: Trending Today from mostread.articles[]
+    if (out.on_this_day.empty() && mr_articles && mr_articles->is_array())
+    {
+        out.secondary_label = "Trending Today";
+        for (size_t i = 0; i < mr_articles->arr_val.size() && out.on_this_day.size() < 3; i++)
+        {
+            const JsonValue &a = mr_articles->arr_val[i];
+            if (!a.is_object()) continue;
+            std::string canon, disp;
+            extract_rest_page_titles(a, canon, disp);
+            if (is_ignored_discovery_title(canon) || canon == used_featured_title) continue;
+            std::string ext = collapse_whitespace(a.get_string("extract"));
+            if (ext.empty()) continue;
+
+            WikiOnThisDayItem item;
+            item.year = 0;
+            item.text = ext;
+            item.article_title = canon;
+            item.article_display_title = disp;
+            out.on_this_day.push_back(item);
+        }
+    }
+
+    return out.has_featured || !out.on_this_day.empty();
+}
+
+bool wiki_fetch_discovery_feed(const std::string &lang, WikiDiscoveryFeed &out,
+                               std::string *out_raw_json,
+                               bool allow_connect,
+                               std::string *err_out)
+{
+    std::string lc = sanitize_lang_code(lang);
+    time_t now = time(NULL);
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+
+    char date_path[32];
+    char date_key[32];
+    snprintf(date_path, sizeof(date_path), "%04d/%02d/%02d",
+             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
+    snprintf(date_key, sizeof(date_key), "%04d-%02d-%02d",
+             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
+
+    std::string url = "https://" + lc + ".wikipedia.org/api/rest_v1/feed/featured/" + date_path;
+    std::string body;
+    if (!http_get_string(url, body, err_out, allow_connect, allow_connect ? 15L : 7L))
+        return false;
+
+    if (!parse_wiki_discovery_json(lc, date_key, body, out))
+    {
+        if (err_out) *err_out = "No featured feed available for this language";
+        return false;
+    }
+
+    if (out_raw_json)
+        *out_raw_json = body;
+    return true;
 }

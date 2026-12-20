@@ -43,12 +43,50 @@ struct WikiArticleRaw
     std::vector<WikiLangLink> langlinks;
 };
 
+struct WikiDiscoveryArticle
+{
+    std::string label;         // e.g. "Featured Article" or "Popular Today"
+    std::string title;         // canonical article title
+    std::string display_title; // human-readable title
+    std::string extract;       // clean plain-text summary
+};
+
+struct WikiOnThisDayItem
+{
+    int year;                          // 0 if non-dated (e.g. In the News / Trending)
+    std::string text;                  // event or summary text
+    std::string article_title;         // canonical title of primary linked article
+    std::string article_display_title; // human-readable title of primary linked article
+
+    WikiOnThisDayItem() : year(0) {}
+};
+
+struct WikiDiscoveryFeed
+{
+    std::string lang;
+    std::string date_key; // "YYYY-MM-DD"
+    bool has_featured;
+    WikiDiscoveryArticle featured;
+    std::string secondary_label; // "On This Day", "In the News", or "Trending Today"
+    std::vector<WikiOnThisDayItem> on_this_day;
+
+    WikiDiscoveryFeed() : has_featured(false) {}
+};
+
 void wiki_api_init();
 void wiki_api_cleanup();
 
 bool wiki_ensure_network(std::string *err_out);
 
 bool parse_wiki_search_json(const std::string &body, WikiSearchResponse &out, std::string *err_out);
+
+bool parse_wiki_discovery_json(const std::string &lang, const std::string &date_key,
+                               const std::string &body, WikiDiscoveryFeed &out);
+
+bool wiki_fetch_discovery_feed(const std::string &lang, WikiDiscoveryFeed &out,
+                               std::string *out_raw_json = NULL,
+                               bool allow_connect = false,
+                               std::string *err_out = NULL);
 
 bool wiki_search(const std::string &lang, const std::string &query,
                  WikiSearchResponse &out, std::string *err_out);

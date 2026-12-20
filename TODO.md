@@ -21,7 +21,7 @@
 - [x] **Find in article**: Search for a word or phrase inside the currently open article and jump between highlighted matches.
 - [x] **Native PocketBook dictionary lookup**: Long-press a non-link word to look it up via InkView's `OpenDictionaryView()`.
 - [x] **E-ink refresh cadence**: Make the full-refresh page interval configurable in Settings.
-- [ ] **Home screen discovery feed**: Optional *Featured Article* / *On This Day* card on the Home screen when online.
+- [x] **Home screen discovery feed**: Optional *Featured Article* / *On This Day* card on the Home screen when online.
 - [ ] **Offline `.zim` archive support (future)**: Optional local Kiwix `.zim` reader mode for fully offline Wikipedia without Wi-Fi.
 - [ ] **UI language**: Ability to change the UI language from the settings, not just articles
 - [ ] **Clear search field**: Option to clear the search field for a new search

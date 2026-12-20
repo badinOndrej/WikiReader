@@ -238,9 +238,109 @@ int home_search_banners_h()
     return cnt * home_search_banner_row_h();
 }
 
+bool home_has_discovery_feed()
+{
+    return g_app.settings.show_discovery && g_app.discovery_loaded &&
+           (g_app.discovery_feed.has_featured || !g_app.discovery_feed.on_this_day.empty());
+}
+
+bool home_shows_full_discovery()
+{
+    return g_app.home_tab == TAB_SEARCH &&
+           g_app.search_results.empty() &&
+           g_app.search_suggestion.empty() &&
+           g_app.search_exact_title.empty() &&
+           g_app.settings.show_discovery;
+}
+
+bool home_shows_saved_featured_strip()
+{
+    return g_app.home_tab == TAB_SAVED &&
+           g_app.home_page == 0 &&
+           g_app.settings.show_discovery &&
+           g_app.discovery_loaded &&
+           g_app.discovery_feed.has_featured;
+}
+
+int home_saved_banner_h()
+{
+    return home_shows_saved_featured_strip() ? S(84) : 0;
+}
+
 int home_list_y()
 {
-    return home_tabs_bottom() + home_search_banners_h();
+    return home_tabs_bottom() + home_search_banners_h() + home_saved_banner_h();
+}
+
+struct HomeDiscoveryLayout
+{
+    int x, w;
+    int hdr_y, hdr_h;
+    int ref_x, ref_y, ref_w, ref_h;
+    bool has_feat;
+    int feat_y, feat_h;
+    int feat_btn_x, feat_btn_y, feat_btn_w, feat_btn_h;
+    int otd_hdr_y, otd_hdr_h;
+    int otd_y, otd_row_h, otd_count;
+    int load_x, load_y, load_w, load_h;
+};
+
+HomeDiscoveryLayout compute_home_discovery_layout()
+{
+    HomeDiscoveryLayout d;
+    memset(&d, 0, sizeof(d));
+    int pad = S(20);
+    d.x = pad;
+    d.w = g_app.width - 2 * pad;
+
+    int top = home_tabs_bottom() + S(10);
+    int bot = g_app.height - g_app.ui.footer_h - S(10);
+    int avail = std::max(S(160), bot - top);
+
+    if (!home_has_discovery_feed())
+    {
+        d.load_w = std::min(S(320), d.w - S(40));
+        d.load_h = S(54);
+        d.load_x = (g_app.width - d.load_w) / 2;
+        d.load_y = top + S(190);
+        return d;
+    }
+
+    d.hdr_y = top;
+    d.hdr_h = S(46);
+    d.ref_w = S(124);
+    d.ref_h = S(38);
+    d.ref_x = d.x + d.w - d.ref_w;
+    d.ref_y = d.hdr_y + (d.hdr_h - d.ref_h) / 2;
+
+    int cur_y = d.hdr_y + d.hdr_h + S(8);
+    d.has_feat = g_app.discovery_feed.has_featured;
+    if (d.has_feat)
+    {
+        bool has_otd = !g_app.discovery_feed.on_this_day.empty();
+        int max_feat_h = has_otd ? std::min(S(248), (avail * 38) / 100) : std::min(S(360), avail - S(60));
+        d.feat_y = cur_y;
+        d.feat_h = std::max(S(150), max_feat_h);
+        d.feat_btn_w = S(112);
+        d.feat_btn_h = S(42);
+        d.feat_btn_x = d.x + d.w - S(16) - d.feat_btn_w;
+        d.feat_btn_y = d.feat_y + S(12);
+        cur_y = d.feat_y + d.feat_h + S(14);
+    }
+
+    if (!g_app.discovery_feed.on_this_day.empty() && cur_y + S(100) < bot)
+    {
+        d.otd_hdr_y = cur_y;
+        d.otd_hdr_h = S(38);
+        d.otd_y = d.otd_hdr_y + d.otd_hdr_h;
+        int rem = bot - d.otd_y;
+        int max_items = (int)g_app.discovery_feed.on_this_day.size();
+        int min_row = S(84);
+        int fit = std::max(1, rem / min_row);
+        d.otd_count = std::min(max_items, fit);
+        d.otd_row_h = std::min(S(136), rem / std::max(1, d.otd_count));
+    }
+    return d;
 }
 
 int home_row_height()
@@ -403,7 +503,52 @@ void draw_home_screen()
         }
     }
 
-    // 4. List content
+    // 3c. Compact Featured Article banner at top of Saved tab (page 0) when discovery is enabled
+    if (home_shows_saved_featured_strip())
+    {
+        int by_cur = home_tabs_bottom();
+        int bh_strip = home_saved_banner_h();
+        bool col = g_app.settings.color_mode;
+        int bg = col ? 0x00EEF5FD : 0x00F4F4F4;
+        int accent = col ? 0x000050CC : BLACK;
+        int sep = col ? 0x00B8CBE0 : 0x00BBBBBB;
+
+        FillArea(0, by_cur, g_app.width, bh_strip, bg);
+        FillArea(0, by_cur + bh_strip - 1, g_app.width, 1, sep);
+        FillArea(0, by_cur, S(6), bh_strip, accent);
+
+        int pad_b = S(18);
+        int more_w = S(92);
+        int read_w = S(96);
+        int btn_h_s = S(44);
+        int btn_y_s = by_cur + (bh_strip - btn_h_s) / 2;
+        int more_x = g_app.width - pad_b - more_w;
+        int read_x = more_x - S(8) - read_w;
+
+        int badge_w = S(112);
+        int badge_h = S(28);
+        std::string blbl = to_upper_ascii(g_app.discovery_feed.featured.label == "Featured Article"
+                                              ? "Featured"
+                                              : "Popular");
+        draw_badge(pad_b, by_cur + S(12), badge_w, badge_h, blbl.c_str());
+
+        int tx = pad_b + badge_w + S(12);
+        int tw = std::max(S(80), read_x - tx - S(12));
+        SetFont(g_app.font_bold, accent);
+        DrawTextRect(tx, by_cur + S(8), tw, S(34),
+                     g_app.discovery_feed.featured.display_title.c_str(),
+                     ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+
+        SetFont(g_app.font_small, 0x00444444);
+        DrawTextRect(pad_b, by_cur + S(44), read_x - pad_b - S(12), S(32),
+                     g_app.discovery_feed.featured.extract.c_str(),
+                     ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+
+        draw_button(read_x, btn_y_s, read_w, btn_h_s, "Read", true);
+        draw_button(more_x, btn_y_s, more_w, btn_h_s, "More", false);
+    }
+
+    // 4. List content (or full Discovery Feed on empty Search tab)
     int list_y = home_list_y();
     int rh = home_row_height();
     int rpp = home_rows_per_page();
@@ -412,7 +557,109 @@ void draw_home_screen()
     if (g_app.home_page >= total_pages) g_app.home_page = total_pages - 1;
     if (g_app.home_page < 0) g_app.home_page = 0;
 
-    if (total_items == 0)
+    if (home_shows_full_discovery())
+    {
+        HomeDiscoveryLayout d = compute_home_discovery_layout();
+        bool col = g_app.settings.color_mode;
+        int accent = col ? 0x000050CC : BLACK;
+
+        if (!home_has_discovery_feed())
+        {
+            const char *empty_msg =
+                "Tap the search bar above to look up any Wikipedia topic,\n"
+                "or tap Random to explore an article.";
+            SetFont(g_app.font_regular, 0x00555555);
+            DrawTextRect(S(48), list_y + S(56), g_app.width - S(96), S(120),
+                         empty_msg, ALIGN_CENTER | VALIGN_TOP);
+            draw_button(d.load_x, d.load_y, d.load_w, d.load_h, "Load Today's Feed", false);
+        }
+        else
+        {
+            // Header strip: Today on Wikipedia + Refresh
+            std::string htxt = "Today on Wikipedia (" + to_upper_ascii(g_app.discovery_feed.lang) + ")  •  " +
+                               g_app.discovery_feed.date_key;
+            SetFont(g_app.font_bold, accent);
+            DrawTextRect(d.x, d.hdr_y, d.ref_x - d.x - S(12), d.hdr_h,
+                         htxt.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+            draw_button(d.ref_x, d.ref_y, d.ref_w, d.ref_h, "Refresh", false);
+
+            // Featured Article / Popular Today card
+            if (d.has_feat)
+            {
+                int card_bg = col ? 0x00F4F8FD : 0x00F6F6F6;
+                int card_bd = col ? 0x0099B8DB : 0x00888888;
+                FillArea(d.x, d.feat_y, d.w, d.feat_h, card_bg);
+                DrawRect(d.x, d.feat_y, d.w, d.feat_h, card_bd);
+                FillArea(d.x, d.feat_y, S(6), d.feat_h, accent);
+
+                int pad_c = S(18);
+                int badge_w = S(176);
+                int badge_h = S(28);
+                draw_badge(d.x + pad_c, d.feat_y + S(12), badge_w, badge_h,
+                           to_upper_ascii(g_app.discovery_feed.featured.label).c_str());
+                draw_button(d.feat_btn_x, d.feat_btn_y, d.feat_btn_w, d.feat_btn_h, "Read", true);
+
+                int title_y = d.feat_y + S(48);
+                SetFont(g_app.font_title, BLACK);
+                DrawTextRect(d.x + pad_c, title_y, d.feat_btn_x - d.x - pad_c - S(12), S(38),
+                             g_app.discovery_feed.featured.display_title.c_str(),
+                             ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+
+                int ext_y = title_y + S(42);
+                int ext_h = std::max(S(36), (d.feat_y + d.feat_h) - ext_y - S(12));
+                SetFont(g_app.font_regular, 0x00222222);
+                DrawTextRect(d.x + pad_c, ext_y, d.w - 2 * pad_c, ext_h,
+                             g_app.discovery_feed.featured.extract.c_str(),
+                             ALIGN_LEFT | VALIGN_TOP | DOTS);
+            }
+
+            // On This Day / In the News / Trending card
+            if (d.otd_count > 0)
+            {
+                std::string sec_lbl = g_app.discovery_feed.secondary_label.empty()
+                                          ? "On This Day"
+                                          : g_app.discovery_feed.secondary_label;
+                SetFont(g_app.font_bold, accent);
+                DrawTextRect(d.x, d.otd_hdr_y, d.w, d.otd_hdr_h,
+                             sec_lbl.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+                FillArea(d.x, d.otd_hdr_y + d.otd_hdr_h - 2, d.w, 2, col ? 0x00A8C4E0 : 0x00888888);
+
+                for (int i = 0; i < d.otd_count; i++)
+                {
+                    const WikiOnThisDayItem &it = g_app.discovery_feed.on_this_day[(size_t)i];
+                    int ry = d.otd_y + i * d.otd_row_h;
+                    FillArea(d.x, ry + d.otd_row_h - 1, d.w, 1, 0x00CCCCCC);
+
+                    int tx = d.x + S(8);
+                    int open_w = S(92);
+                    int open_h = S(40);
+                    int open_x = d.x + d.w - open_w - S(6);
+                    int open_y = ry + (d.otd_row_h - open_h) / 2;
+
+                    if (it.year > 0)
+                    {
+                        char ybuf[16];
+                        snprintf(ybuf, sizeof(ybuf), "%d", it.year);
+                        int ybw = S(78);
+                        draw_badge(tx, ry + S(12), ybw, S(30), ybuf);
+                        tx += ybw + S(12);
+                    }
+
+                    int tw = std::max(S(100), open_x - tx - S(12));
+                    SetFont(g_app.font_bold, BLACK);
+                    DrawTextRect(tx, ry + S(8), tw, S(32),
+                                 it.article_display_title.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+
+                    SetFont(g_app.font_small, 0x00333333);
+                    DrawTextRect(tx, ry + S(40), tw, std::max(S(32), d.otd_row_h - S(46)),
+                                 it.text.c_str(), ALIGN_LEFT | VALIGN_TOP | DOTS);
+
+                    draw_button(open_x, open_y, open_w, open_h, "Open", false);
+                }
+            }
+        }
+    }
+    else if (total_items == 0)
     {
         const char *empty_msg = "";
         if (g_app.home_tab == TAB_SEARCH)
@@ -1529,6 +1776,7 @@ struct SettingsLayout
     int img_x, img_y, img_w;
     int ref_x, ref_y, ref_w;
     int stat_x, stat_y, stat_w;
+    int disc_x, disc_y, disc_w;
     int colm_x, colm_y, colm_w;
     int refr_x, refr_y, refr_w;
     int lang_x, lang_y, lang_w;
@@ -1558,7 +1806,7 @@ SettingsLayout compute_settings_layout()
         int lbl_h = S(28);
         int sec_gap = tight ? S(10) : S(14);
 
-        // Left column: Font Size, Typeface, Inline Images, References, Status Bar
+        // Left column: Font Size, Typeface, Inline Images, References, Status Bar + Home Discovery
         int ly = top_content + S(14);
         s.font_x = s.col1_x; s.font_w = s.col_w; s.font_y = ly + lbl_h;
         ly = s.font_y + s.bh + sec_gap;
@@ -1572,7 +1820,9 @@ SettingsLayout compute_settings_layout()
         s.ref_x = s.col1_x; s.ref_w = s.col_w; s.ref_y = ly + lbl_h;
         ly = s.ref_y + s.bh + sec_gap;
 
-        s.stat_x = s.col1_x; s.stat_w = s.col_w; s.stat_y = ly + lbl_h;
+        int half_w = (s.col_w - s.gap) / 2;
+        s.stat_x = s.col1_x; s.stat_w = half_w; s.stat_y = ly + lbl_h;
+        s.disc_x = s.col1_x + half_w + s.gap; s.disc_w = s.col_w - half_w - s.gap; s.disc_y = s.stat_y;
 
         // Right column: Display Mode, E-Ink Full Refresh, Default Language, Actions
         int ry = top_content + S(14);
@@ -1630,7 +1880,9 @@ SettingsLayout compute_settings_layout()
         s.refr_x = s.pad; s.refr_w = s.col_w; s.refr_y = y + lbl_h;
         y = s.refr_y + s.bh + sec_gap;
 
-        s.stat_x = s.pad; s.stat_w = s.col_w; s.stat_y = y + lbl_h;
+        int half_w = (s.col_w - s.gap) / 2;
+        s.stat_x = s.pad; s.stat_w = half_w; s.stat_y = y + lbl_h;
+        s.disc_x = s.pad + half_w + s.gap; s.disc_w = s.col_w - half_w - s.gap; s.disc_y = s.stat_y;
         y = s.stat_y + s.bh + sec_gap;
 
         s.lang_x = s.pad; s.lang_w = s.col_w; s.lang_y = y + lbl_h;
@@ -1722,12 +1974,18 @@ void draw_settings_screen()
         draw_button(rx, s.refr_y, rw, s.bh, REFR_LBLS[i], g_app.settings.full_refresh_every == REFR_VALS[i]);
     }
 
-    // 5. Status Bar (Clock / Battery / Wi-Fi)
+    // 7. Status Bar & Home Discovery (side-by-side compact toggles)
     SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(s.stat_x, s.stat_y - lbl_off, s.stat_w, lbl_h, "Top Status Bar", ALIGN_LEFT | VALIGN_MIDDLE);
+    DrawTextRect(s.stat_x, s.stat_y - lbl_off, s.stat_w, lbl_h, "Top Status Bar", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
     int bw2_st = (s.stat_w - s.gap) / 2;
     draw_button(s.stat_x, s.stat_y, bw2_st, s.bh, "Show", g_app.settings.show_status_bar);
-    draw_button(s.stat_x + bw2_st + s.gap, s.stat_y, bw2_st, s.bh, "Hide", !g_app.settings.show_status_bar);
+    draw_button(s.stat_x + bw2_st + s.gap, s.stat_y, s.stat_w - bw2_st - s.gap, s.bh, "Hide", !g_app.settings.show_status_bar);
+
+    SetFont(g_app.font_bold, BLACK);
+    DrawTextRect(s.disc_x, s.disc_y - lbl_off, s.disc_w, lbl_h, "Home Discovery", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+    int bw2_dc = (s.disc_w - s.gap) / 2;
+    draw_button(s.disc_x, s.disc_y, bw2_dc, s.bh, "On", g_app.settings.show_discovery);
+    draw_button(s.disc_x + bw2_dc + s.gap, s.disc_y, s.disc_w - bw2_dc - s.gap, s.bh, "Off", !g_app.settings.show_discovery);
 
     // 6. Default Language
     SetFont(g_app.font_bold, BLACK);
@@ -1814,6 +2072,7 @@ void on_custom_lang_keyboard_done(char *text)
     }
     g_app.settings.lang = sanitize_lang_code(text);
     storage_save_settings(g_app.settings);
+    load_discovery_feed_if_needed(false, false);
     g_app.state = g_app.return_state;
     ui_draw_current_screen(true);
     Message(ICON_INFORMATION, "Language set",
@@ -1888,10 +2147,11 @@ void handle_home_tap(int x, int y)
         int idx = (x - pad) / (bw + gap);
         if (idx < 0 || idx > 4) return;
 
-        if (idx == 0) // Results
+        if (idx == 0) // Results / Discover
         {
             if (g_app.search_results.empty() && g_app.search_suggestion.empty() &&
-                g_app.search_exact_title.empty() && g_app.home_tab == TAB_SEARCH)
+                g_app.search_exact_title.empty() && g_app.home_tab == TAB_SEARCH &&
+                !home_has_discovery_feed())
             {
                 ui_open_search_keyboard();
                 return;
@@ -1954,6 +2214,29 @@ void handle_home_tap(int x, int y)
         return;
     }
 
+    // 3c. Compact Featured Article banner on Saved tab (page 0)
+    if (home_shows_saved_featured_strip() && y < home_list_y())
+    {
+        int pad_b = S(18);
+        int more_w = S(92);
+        int more_x = g_app.width - pad_b - more_w;
+        if (x >= more_x - S(6))
+        {
+            // Switch to full Discovery view
+            g_app.search_results.clear();
+            g_app.search_suggestion.clear();
+            g_app.search_exact_title.clear();
+            g_app.home_tab = TAB_SEARCH;
+            g_app.home_page = 0;
+            ui_draw_current_screen(true);
+        }
+        else
+        {
+            open_article(g_app.discovery_feed.lang, g_app.discovery_feed.featured.title, false, false);
+        }
+        return;
+    }
+
     // 4. Footer pagination
     if (y >= g_app.height - fh)
     {
@@ -1962,6 +2245,42 @@ void handle_home_tap(int x, int y)
             ui_handle_prev_key();
         else if (x > g_app.width - btn_w - S(30))
             ui_handle_next_key();
+        return;
+    }
+
+    // 4b. Full Home Discovery Feed tap handling (empty Search tab)
+    if (home_shows_full_discovery())
+    {
+        HomeDiscoveryLayout d = compute_home_discovery_layout();
+        auto in_r = [](int px, int py, int rx, int ry, int rw, int rh) {
+            return px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
+        };
+        if (!home_has_discovery_feed())
+        {
+            if (in_r(x, y, d.load_x, d.load_y, d.load_w, d.load_h))
+                load_discovery_feed_if_needed(true, true);
+            return;
+        }
+        if (in_r(x, y, d.ref_x - S(6), d.hdr_y, d.ref_w + S(12), d.hdr_h))
+        {
+            load_discovery_feed_if_needed(true, true);
+            return;
+        }
+        if (d.has_feat && in_r(x, y, d.x, d.feat_y, d.w, d.feat_h))
+        {
+            open_article(g_app.discovery_feed.lang, g_app.discovery_feed.featured.title, false, false);
+            return;
+        }
+        if (d.otd_count > 0 && y >= d.otd_y && y < d.otd_y + d.otd_count * d.otd_row_h)
+        {
+            int row = (y - d.otd_y) / d.otd_row_h;
+            if (row >= 0 && row < d.otd_count)
+            {
+                const WikiOnThisDayItem &it = g_app.discovery_feed.on_this_day[(size_t)row];
+                open_article(g_app.discovery_feed.lang, it.article_title, false, false);
+            }
+            return;
+        }
         return;
     }
 
@@ -2593,6 +2912,7 @@ void handle_langs_tap(int x, int y)
         {
             g_app.settings.lang = HOME_LANG_PRESETS[idx].code;
             storage_save_settings(g_app.settings);
+            load_discovery_feed_if_needed(false, false);
             g_app.state = g_app.return_state;
             ui_draw_current_screen(true);
         }
@@ -2730,6 +3050,23 @@ void handle_settings_tap(int x, int y)
         return;
     }
 
+    if (in_rect(x, y, s.disc_x, s.disc_y, s.disc_w, s.bh))
+    {
+        int bw2 = (s.disc_w - s.gap) / 2;
+        bool on = (x < s.disc_x + bw2 + s.gap / 2);
+        if (g_app.settings.show_discovery != on)
+        {
+            g_app.settings.show_discovery = on;
+            storage_save_settings(g_app.settings);
+            if (on)
+                load_discovery_feed_if_needed(false, false);
+            else
+                g_app.discovery_loaded = false;
+            ui_draw_current_screen(false);
+        }
+        return;
+    }
+
     if (in_rect(x, y, s.lang_x, s.lang_y, s.lang_w, s.bh))
     {
         int bw3 = (s.lang_w - 2 * s.gap) / 3;
@@ -2738,12 +3075,14 @@ void handle_settings_tap(int x, int y)
         {
             g_app.settings.lang = "en";
             storage_save_settings(g_app.settings);
+            load_discovery_feed_if_needed(false, false);
             ui_draw_current_screen(false);
         }
         else if (idx == 1)
         {
             g_app.settings.lang = "cs";
             storage_save_settings(g_app.settings);
+            load_discovery_feed_if_needed(false, false);
             ui_draw_current_screen(false);
         }
         else if (idx == 2)

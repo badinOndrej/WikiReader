@@ -106,6 +106,10 @@ struct AppContext
     std::vector<SavedArticleMeta> saved_list;
     std::vector<HistoryItem> history_list;
 
+    // Home screen discovery feed (Featured Article / On This Day)
+    WikiDiscoveryFeed discovery_feed;
+    bool discovery_loaded;
+
     // Article reader state
     bool has_article;
     WikiArticleRaw raw_article;
@@ -200,6 +204,7 @@ void dict_step_entry(int delta);
 void dict_select_dictionary(const std::string &name);
 void close_dictionary_popup();
 bool should_full_refresh_on_flip();
+void load_discovery_feed_if_needed(bool force_refresh = false, bool redraw_if_changed = true);
 void refresh_home_lists();
 
 #endif // WIKI_READER_APP_H

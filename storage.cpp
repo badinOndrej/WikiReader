@@ -152,6 +152,14 @@ bool storage_init(const std::string &data_dir, const std::string &db_path)
         ");"
     );
 
+    exec_sql(
+        "CREATE TABLE IF NOT EXISTS discovery_cache ("
+        "  lang TEXT PRIMARY KEY,"
+        "  date_key TEXT NOT NULL,"
+        "  json TEXT NOT NULL"
+        ");"
+    );
+
     return true;
 }
 
@@ -176,6 +184,7 @@ void storage_load_settings(AppSettings &out)
     out.show_images = (get_setting("show_images", "1") != "0");
     out.color_mode = (get_setting("color_mode", "1") != "0");
     out.show_status_bar = (get_setting("show_status_bar", "1") != "0");
+    out.show_discovery = (get_setting("show_discovery", "1") != "0");
     out.ref_mode = atoi(get_setting("ref_mode", "1").c_str());
     if (out.ref_mode < 0) out.ref_mode = 0;
     if (out.ref_mode > 2) out.ref_mode = 2;
@@ -198,6 +207,7 @@ void storage_save_settings(const AppSettings &s)
     set_setting("show_images", s.show_images ? "1" : "0");
     set_setting("color_mode", s.color_mode ? "1" : "0");
     set_setting("show_status_bar", s.show_status_bar ? "1" : "0");
+    set_setting("show_discovery", s.show_discovery ? "1" : "0");
     snprintf(buf, sizeof(buf), "%d", s.ref_mode);
     set_setting("ref_mode", buf);
     snprintf(buf, sizeof(buf), "%d", s.full_refresh_every);
@@ -553,8 +563,47 @@ void storage_set_saved_article_images(const std::string &lang, const std::string
     exec_sql("COMMIT;");
 }
 
+bool storage_get_discovery_cache(const std::string &lang, const std::string &date_key, std::string &out_json)
+{
+    out_json.clear();
+    if (!g_db || date_key.empty()) return false;
+    std::string lc = sanitize_lang_code(lang);
+    const char *sql = "SELECT json FROM discovery_cache WHERE lang = ? AND date_key = ? LIMIT 1;";
+    sqlite3_stmt *st = NULL;
+    bool ok = false;
+    if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) == SQLITE_OK)
+    {
+        sqlite3_bind_text(st, 1, lc.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, date_key.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(st) == SQLITE_ROW)
+        {
+            out_json = col_text(st, 0);
+            ok = !out_json.empty();
+        }
+        sqlite3_finalize(st);
+    }
+    return ok;
+}
+
+void storage_put_discovery_cache(const std::string &lang, const std::string &date_key, const std::string &json)
+{
+    if (!g_db || date_key.empty() || json.empty()) return;
+    std::string lc = sanitize_lang_code(lang);
+    const char *sql = "INSERT OR REPLACE INTO discovery_cache(lang, date_key, json) VALUES(?, ?, ?);";
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) == SQLITE_OK)
+    {
+        sqlite3_bind_text(st, 1, lc.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, date_key.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, json.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
+}
+
 void storage_clear_unsaved_cache()
 {
     exec_sql("DELETE FROM articles WHERE saved = 0;");
     exec_sql("DELETE FROM image_cache WHERE url NOT IN (SELECT DISTINCT url FROM saved_article_images);");
+    exec_sql("DELETE FROM discovery_cache;");
 }

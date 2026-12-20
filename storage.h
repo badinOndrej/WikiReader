@@ -35,6 +35,7 @@ struct AppSettings
     bool show_images;       // true=load & render inline images
     bool color_mode;        // true=RGB color (Kaleido/simulator), false=grayscale
     bool show_status_bar;   // true=show top clock/battery/Wi-Fi bar
+    bool show_discovery;    // true=show Featured Article / On This Day on Home screen
     int ref_mode;           // 0=Off, 1=Popups, 2=Full (Popups + References section)
     int full_refresh_every; // 0=Never, 1=Every page, 3/5/10=Every N page flips
     std::string dict_name;  // preferred PocketBook dictionary name (empty = auto)
@@ -42,7 +43,7 @@ struct AppSettings
     AppSettings()
         : lang("en"), font_size_idx(1), use_serif(true),
           show_images(true), color_mode(true), show_status_bar(true),
-          ref_mode(1), full_refresh_every(5) {}
+          show_discovery(true), ref_mode(1), full_refresh_every(5) {}
 };
 
 bool storage_init(const std::string &data_dir, const std::string &db_path);
@@ -70,6 +71,9 @@ bool storage_has_cached_image(const std::string &url);
 void storage_put_cached_image(const std::string &url, const std::vector<uint8_t> &bytes);
 void storage_set_saved_article_images(const std::string &lang, const std::string &title,
                                       const std::vector<std::string> &urls);
+
+bool storage_get_discovery_cache(const std::string &lang, const std::string &date_key, std::string &out_json);
+void storage_put_discovery_cache(const std::string &lang, const std::string &date_key, const std::string &json);
 
 void storage_clear_unsaved_cache();
 
