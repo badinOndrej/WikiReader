@@ -1,4 +1,5 @@
 #include "app.h"
+#include "i18n.h"
 #include "image_loader.h"
 #include "ui.h"
 #include "utils.h"
@@ -153,7 +154,7 @@ AppContext::AppContext()
       find_active(false), find_current_idx(-1),
       dict_popup_open(false), dict_picker_open(false),
       dict_match_status(0), dict_def_page(0), dict_picker_page(0),
-      toc_page(0), langs_page(0), goto_target_page(0), langs_for_article(false),
+      toc_page(0), langs_page(0), goto_target_page(0), langs_for_article(false), langs_for_ui(false),
       viewer_bmp(NULL), viewer_gif_playing(true),
       viewer_src_w(0), viewer_src_h(0),
       viewer_zoomed(false), viewer_pan_x(0.5), viewer_pan_y(0.5)
@@ -383,13 +384,13 @@ void open_article(const std::string &lang, const std::string &title,
             if (force_refresh && storage_get_article(lc, nt, raw, &is_saved, &saved_page))
             {
                 loaded_from_cache = true;
-                Message(ICON_WARNING, "Offline", "Could not refresh from Wikipedia. Showing cached version.", 2200);
+                Message(ICON_WARNING, tr("Offline"), tr("Could not refresh from Wikipedia. Showing cached version."), 2200);
             }
             else
             {
                 ui_draw_current_screen(true);
-                Message(ICON_ERROR, "Could not load article",
-                        err.empty() ? "Failed to fetch article from Wikipedia." : err.c_str(), 3000);
+                Message(ICON_ERROR, tr("Could not load article"),
+                        err.empty() ? tr("Could not load article") : err.c_str(), 3000);
                 return;
             }
         }
@@ -501,7 +502,7 @@ void toggle_save_current_article()
     {
         refresh_home_lists();
         ui_draw_current_screen(false);
-        Message(ICON_INFORMATION, "Removed from Saved", "Article unmarked from Saved list.", 1600);
+        Message(ICON_INFORMATION, tr("Removed from Saved"), tr("Article unmarked from Saved list."), 1600);
         return;
     }
 
@@ -564,7 +565,7 @@ void toggle_save_current_article()
     int total_cached = already_cached + fetched;
     if (!g_app.settings.show_images || urls.empty())
     {
-        snprintf(done_msg, sizeof(done_msg), "Article saved for offline reading.");
+        snprintf(done_msg, sizeof(done_msg), "%s", tr("Article saved for offline reading."));
     }
     else if (!online && target > 0)
     {
@@ -576,7 +577,7 @@ void toggle_save_current_article()
         snprintf(done_msg, sizeof(done_msg), "Saved offline with %d / %d images cached.",
                  total_cached, (int)urls.size());
     }
-    Message(ICON_INFORMATION, "Saved offline", done_msg, 2000);
+    Message(ICON_INFORMATION, tr("Saved offline"), done_msg, 2000);
 }
 
 void perform_search(const std::string &query)
@@ -594,8 +595,8 @@ void perform_search(const std::string &query)
     {
         g_app.state = STATE_HOME;
         ui_draw_current_screen(true);
-        Message(ICON_ERROR, "Search failed",
-                err.empty() ? "Could not search Wikipedia." : err.c_str(), 3000);
+        Message(ICON_ERROR, tr("Search failed"),
+                err.empty() ? tr("Search failed") : err.c_str(), 3000);
         return;
     }
 
@@ -612,7 +613,7 @@ void perform_search(const std::string &query)
         g_app.search_suggestion.empty() &&
         g_app.search_exact_title.empty())
     {
-        Message(ICON_INFORMATION, "No results", "No Wikipedia articles matched your query.", 2200);
+        Message(ICON_INFORMATION, tr("No results"), tr("No Wikipedia articles matched your query."), 2200);
     }
 }
 
@@ -636,7 +637,7 @@ void start_find_in_article(const std::string &query)
     {
         g_app.find_current_idx = -1;
         ui_draw_current_screen(true);
-        Message(ICON_INFORMATION, "Find in article", "No matches found in this article.", 1800);
+        Message(ICON_INFORMATION, tr("Find in article"), tr("No matches found in this article."), 1800);
         return;
     }
 
@@ -807,8 +808,7 @@ void run_dictionary_lookup_current()
 
     if (g_app.dict_active_name.empty())
     {
-        g_app.dict_definition = "No PocketBook dictionaries are installed on this device.\n"
-                                "You can still search this word on Wikipedia below.";
+        g_app.dict_definition = tr("No PocketBook dictionaries are installed on this device.\nYou can still search this word on Wikipedia below.");
         return;
     }
 
@@ -955,8 +955,8 @@ void open_random_article()
     if (!wiki_random_title(g_app.settings.lang, title, &err))
     {
         ui_draw_current_screen(true);
-        Message(ICON_ERROR, "Random article failed",
-                err.empty() ? "Could not fetch random article." : err.c_str(), 3000);
+        Message(ICON_ERROR, tr("Random article failed"),
+                err.empty() ? tr("Random article failed") : err.c_str(), 3000);
         return;
     }
     open_article(g_app.settings.lang, title, true, false);
@@ -1035,8 +1035,8 @@ void load_discovery_feed_if_needed(bool force_refresh, bool redraw_if_changed)
         {
             if (g_app.state == STATE_HOME)
                 ui_draw_current_screen(true);
-            Message(ICON_INFORMATION, "Discovery feed unavailable",
-                    err.empty() ? "Could not load today's feed." : err.c_str(), 2200);
+            Message(ICON_INFORMATION, tr("Discovery feed unavailable"),
+                    err.empty() ? tr("Discovery feed unavailable") : err.c_str(), 2200);
         }
     }
 }
@@ -1046,6 +1046,7 @@ void init_app()
     wiki_api_init();
     storage_init(APP_DATA_DIR, DB_PATH);
     storage_load_settings(g_app.settings);
+    i18n_set_lang(g_app.settings.ui_lang);
 
     SetPanelType(active_panel_flags(g_app.settings.show_status_bar));
 
@@ -1229,7 +1230,7 @@ void open_image_viewer(const std::string &url, const std::string &caption)
         std::vector<std::string> candidates = wiki_hires_image_candidates(url);
         if (!candidates.empty())
         {
-            ui_show_status_banner("Loading high-resolution image...");
+            ui_show_status_banner(tr("Loading high-resolution image..."));
             for (size_t i = 0; i < candidates.size(); i++)
             {
                 std::vector<uint8_t> bytes;
@@ -1266,7 +1267,7 @@ void open_image_viewer(const std::string &url, const std::string &caption)
 
     if (!have_bytes && online)
     {
-        ui_show_status_banner("Loading image...");
+        ui_show_status_banner(tr("Loading image..."));
         std::string err;
         if (wiki_fetch_binary(url, g_app.viewer_img_bytes, &err) && !g_app.viewer_img_bytes.empty())
         {
@@ -1279,7 +1280,7 @@ void open_image_viewer(const std::string &url, const std::string &caption)
     {
         close_image_viewer();
         ui_draw_current_screen(true);
-        Message(ICON_WARNING, "Image unavailable", "This image is not cached offline.", 2000);
+        Message(ICON_WARNING, tr("Image unavailable"), tr("This image is not cached offline."), 2000);
         return;
     }
 
@@ -1290,7 +1291,7 @@ void open_image_viewer(const std::string &url, const std::string &caption)
         g_app.state = STATE_ARTICLE;
         close_image_viewer();
         ui_draw_current_screen(true);
-        Message(ICON_ERROR, "Image error", "Could not decode image.", 2000);
+        Message(ICON_ERROR, tr("Image error"), tr("Could not decode image."), 2000);
         return;
     }
 

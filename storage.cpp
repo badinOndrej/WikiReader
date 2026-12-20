@@ -177,6 +177,7 @@ void storage_load_settings(AppSettings &out)
     out = AppSettings();
     if (!g_db) return;
     out.lang = sanitize_lang_code(get_setting("lang", "en"));
+    out.ui_lang = sanitize_lang_code(get_setting("ui_lang", "en"));
     out.font_size_idx = atoi(get_setting("font_size_idx", "1").c_str());
     if (out.font_size_idx < 0) out.font_size_idx = 0;
     if (out.font_size_idx > 3) out.font_size_idx = 3;
@@ -200,6 +201,7 @@ void storage_save_settings(const AppSettings &s)
 {
     if (!g_db) return;
     set_setting("lang", sanitize_lang_code(s.lang));
+    set_setting("ui_lang", sanitize_lang_code(s.ui_lang));
     char buf[16];
     snprintf(buf, sizeof(buf), "%d", s.font_size_idx);
     set_setting("font_size_idx", buf);

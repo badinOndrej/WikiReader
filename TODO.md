@@ -23,6 +23,6 @@
 - [x] **E-ink refresh cadence**: Make the full-refresh page interval configurable in Settings.
 - [x] **Home screen discovery feed**: Optional *Featured Article* / *On This Day* card on the Home screen when online.
 - [ ] **Offline `.zim` archive support (future)**: Optional local Kiwix `.zim` reader mode for fully offline Wikipedia without Wi-Fi.
-- [ ] **UI language**: Ability to change the UI language from the settings, not just articles
+- [x] **UI language**: Ability to change the UI language from the settings, not just articles
 - [ ] **Clear search field**: Option to clear the search field for a new search
 - [ ] **Image viewer slide to pan**: In zoomed-in mode in full-screen image viewer, sliding, rather than tapping, pans the image preview

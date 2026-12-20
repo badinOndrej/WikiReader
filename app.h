@@ -154,6 +154,7 @@ struct AppContext
     int langs_page;
     int goto_target_page;
     bool langs_for_article;
+    bool langs_for_ui;
     std::vector<WikiLangLink> sorted_langlinks;
 
     // Image viewer state

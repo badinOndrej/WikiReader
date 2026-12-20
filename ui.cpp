@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "app.h"
+#include "i18n.h"
 #include "image_loader.h"
 #include "utils.h"
 
@@ -205,14 +206,14 @@ void draw_footer_pagination(int cur_page, int total_pages, const char *extra_lef
     int by = y + vpad;
 
     if (total_pages < 1) total_pages = 1;
-    draw_button(pad, by, btn_w, btn_h, "< Prev", false, cur_page <= 0);
-    draw_button(g_app.width - btn_w - pad, by, btn_w, btn_h, "Next >", false, cur_page >= total_pages - 1);
+    draw_button(pad, by, btn_w, btn_h, tr("< Prev"), false, cur_page <= 0);
+    draw_button(g_app.width - btn_w - pad, by, btn_w, btn_h, tr("Next >"), false, cur_page >= total_pages - 1);
 
     char buf[96];
     if (extra_left && extra_left[0])
-        snprintf(buf, sizeof(buf), "%s  |  Page %d / %d", extra_left, cur_page + 1, total_pages);
+        snprintf(buf, sizeof(buf), tr("%s  |  Page %d / %d"), extra_left, cur_page + 1, total_pages);
     else
-        snprintf(buf, sizeof(buf), "Page %d / %d", cur_page + 1, total_pages);
+        snprintf(buf, sizeof(buf), tr("Page %d / %d"), cur_page + 1, total_pages);
 
     SetFont(g_app.font_regular, BLACK);
     DrawTextRect(btn_w + pad + S(10), y, g_app.width - 2 * (btn_w + pad + S(10)), fh,
@@ -407,9 +408,9 @@ void draw_home_screen()
     DrawTextRect(S(24), top_y, g_app.width - exit_w - lang_w - pad_r - gap_h - S(40), hh,
                  "WikiReader", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
-    std::string lang_lbl = "Lang: " + to_upper_ascii(g_app.settings.lang);
+    std::string lang_lbl = std::string(tr("Lang: ")) + to_upper_ascii(g_app.settings.lang);
     draw_button(g_app.width - exit_w - lang_w - pad_r - gap_h, by, lang_w, btn_h, lang_lbl.c_str(), false);
-    draw_button(g_app.width - exit_w - pad_r, by, exit_w, btn_h, "Exit", false);
+    draw_button(g_app.width - exit_w - pad_r, by, exit_w, btn_h, tr("Exit"), false);
 
     // 2. Search bar
     int sy = top_y + hh;
@@ -427,7 +428,7 @@ void draw_home_screen()
     {
         SetFont(g_app.font_regular, 0x00666666);
         DrawTextRect(input_x + S(16), input_y, input_w - S(32), input_h,
-                     "Tap to search Wikipedia...", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+                     tr("Tap to search Wikipedia..."), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
     }
     else
     {
@@ -436,7 +437,7 @@ void draw_home_screen()
                      g_app.last_search_query.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
     }
 
-    draw_button(input_x + input_w + S(12), input_y, sbtn_w, input_h, "Search", true);
+    draw_button(input_x + input_w + S(12), input_y, sbtn_w, input_h, tr("Search"), true);
 
     // 3. Tabs / Actions bar (5 buttons: Results | Saved | History | Random | Settings)
     int ty = sy + sh;
@@ -450,13 +451,13 @@ void draw_home_screen()
     int tby = ty + S(6);
 
     char saved_lbl[48];
-    snprintf(saved_lbl, sizeof(saved_lbl), "Saved (%d)", (int)g_app.saved_list.size());
+    snprintf(saved_lbl, sizeof(saved_lbl), tr("Saved (%d)"), (int)g_app.saved_list.size());
 
-    draw_button(pad + 0 * (bw + gap), tby, bw, bh, "Results", g_app.home_tab == TAB_SEARCH);
+    draw_button(pad + 0 * (bw + gap), tby, bw, bh, tr("Results"), g_app.home_tab == TAB_SEARCH);
     draw_button(pad + 1 * (bw + gap), tby, bw, bh, saved_lbl, g_app.home_tab == TAB_SAVED);
-    draw_button(pad + 2 * (bw + gap), tby, bw, bh, "History", g_app.home_tab == TAB_HISTORY);
-    draw_button(pad + 3 * (bw + gap), tby, bw, bh, "Random", false);
-    draw_button(pad + 4 * (bw + gap), tby, bw, bh, "Settings", false);
+    draw_button(pad + 2 * (bw + gap), tby, bw, bh, tr("History"), g_app.home_tab == TAB_HISTORY);
+    draw_button(pad + 3 * (bw + gap), tby, bw, bh, tr("Random"), false);
+    draw_button(pad + 4 * (bw + gap), tby, bw, bh, tr("Settings"), false);
 
     // 3b. Search suggestions ("Did you mean...") & exact-title direct shortcut banners
     if (g_app.home_tab == TAB_SEARCH)
@@ -476,12 +477,12 @@ void draw_home_screen()
             FillArea(0, by_cur + brh - 1, g_app.width, 1, col ? 0x00B8CBE0 : 0x00BBBBBB);
             FillArea(0, by_cur, S(5), brh, fg);
 
-            std::string txt = "Did you mean:  " + g_app.search_suggestion;
+            std::string txt = std::string(tr("Did you mean:  ")) + g_app.search_suggestion;
             SetFont(g_app.font_bold, fg);
             DrawTextRect(pad_b, by_cur, g_app.width - 2 * pad_b - pill_w - S(12), brh,
                          txt.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
             draw_button(g_app.width - pad_b - pill_w, by_cur + (brh - pill_h) / 2,
-                        pill_w, pill_h, "Search", false);
+                        pill_w, pill_h, tr("Search"), false);
             by_cur += brh;
         }
 
@@ -493,12 +494,12 @@ void draw_home_screen()
             FillArea(0, by_cur + brh - 1, g_app.width, 1, col ? 0x00B2D4BC : 0x00BBBBBB);
             FillArea(0, by_cur, S(5), brh, fg);
 
-            std::string txt = "Exact match:  " + g_app.search_exact_title;
+            std::string txt = std::string(tr("Exact match:  ")) + g_app.search_exact_title;
             SetFont(g_app.font_bold, fg);
             DrawTextRect(pad_b, by_cur, g_app.width - 2 * pad_b - pill_w - S(12), brh,
                          txt.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
             draw_button(g_app.width - pad_b - pill_w, by_cur + (brh - pill_h) / 2,
-                        pill_w, pill_h, "Open", true);
+                        pill_w, pill_h, tr("Open"), true);
             by_cur += brh;
         }
     }
@@ -527,10 +528,10 @@ void draw_home_screen()
 
         int badge_w = S(112);
         int badge_h = S(28);
-        std::string blbl = to_upper_ascii(g_app.discovery_feed.featured.label == "Featured Article"
-                                              ? "Featured"
-                                              : "Popular");
-        draw_badge(pad_b, by_cur + S(12), badge_w, badge_h, blbl.c_str());
+        const char *blbl = (g_app.discovery_feed.featured.label == "Featured Article")
+                               ? tr("FEATURED")
+                               : tr("POPULAR");
+        draw_badge(pad_b, by_cur + S(12), badge_w, badge_h, blbl);
 
         int tx = pad_b + badge_w + S(12);
         int tw = std::max(S(80), read_x - tx - S(12));
@@ -544,8 +545,8 @@ void draw_home_screen()
                      g_app.discovery_feed.featured.extract.c_str(),
                      ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
-        draw_button(read_x, btn_y_s, read_w, btn_h_s, "Read", true);
-        draw_button(more_x, btn_y_s, more_w, btn_h_s, "More", false);
+        draw_button(read_x, btn_y_s, read_w, btn_h_s, tr("Read"), true);
+        draw_button(more_x, btn_y_s, more_w, btn_h_s, tr("More"), false);
     }
 
     // 4. List content (or full Discovery Feed on empty Search tab)
@@ -565,23 +566,22 @@ void draw_home_screen()
 
         if (!home_has_discovery_feed())
         {
-            const char *empty_msg =
-                "Tap the search bar above to look up any Wikipedia topic,\n"
-                "or tap Random to explore an article.";
+            const char *empty_msg = tr("Tap the search bar above to look up any Wikipedia topic,\nor tap Random to explore an article.");
             SetFont(g_app.font_regular, 0x00555555);
             DrawTextRect(S(48), list_y + S(56), g_app.width - S(96), S(120),
                          empty_msg, ALIGN_CENTER | VALIGN_TOP);
-            draw_button(d.load_x, d.load_y, d.load_w, d.load_h, "Load Today's Feed", false);
+            draw_button(d.load_x, d.load_y, d.load_w, d.load_h, tr("Load Today's Feed"), false);
         }
         else
         {
             // Header strip: Today on Wikipedia + Refresh
-            std::string htxt = "Today on Wikipedia (" + to_upper_ascii(g_app.discovery_feed.lang) + ")  •  " +
+            std::string htxt = std::string(tr("Today on Wikipedia")) + " (" +
+                               to_upper_ascii(g_app.discovery_feed.lang) + ")  •  " +
                                g_app.discovery_feed.date_key;
             SetFont(g_app.font_bold, accent);
             DrawTextRect(d.x, d.hdr_y, d.ref_x - d.x - S(12), d.hdr_h,
                          htxt.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
-            draw_button(d.ref_x, d.ref_y, d.ref_w, d.ref_h, "Refresh", false);
+            draw_button(d.ref_x, d.ref_y, d.ref_w, d.ref_h, tr("Refresh"), false);
 
             // Featured Article / Popular Today card
             if (d.has_feat)
@@ -593,11 +593,11 @@ void draw_home_screen()
                 FillArea(d.x, d.feat_y, S(6), d.feat_h, accent);
 
                 int pad_c = S(18);
-                int badge_w = S(176);
+                int badge_w = S(196);
                 int badge_h = S(28);
                 draw_badge(d.x + pad_c, d.feat_y + S(12), badge_w, badge_h,
-                           to_upper_ascii(g_app.discovery_feed.featured.label).c_str());
-                draw_button(d.feat_btn_x, d.feat_btn_y, d.feat_btn_w, d.feat_btn_h, "Read", true);
+                           tr(g_app.discovery_feed.featured.label.c_str()));
+                draw_button(d.feat_btn_x, d.feat_btn_y, d.feat_btn_w, d.feat_btn_h, tr("Read"), true);
 
                 int title_y = d.feat_y + S(48);
                 SetFont(g_app.font_title, BLACK);
@@ -617,8 +617,8 @@ void draw_home_screen()
             if (d.otd_count > 0)
             {
                 std::string sec_lbl = g_app.discovery_feed.secondary_label.empty()
-                                          ? "On This Day"
-                                          : g_app.discovery_feed.secondary_label;
+                                          ? tr("On This Day")
+                                          : tr(g_app.discovery_feed.secondary_label.c_str());
                 SetFont(g_app.font_bold, accent);
                 DrawTextRect(d.x, d.otd_hdr_y, d.w, d.otd_hdr_h,
                              sec_lbl.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
@@ -654,7 +654,7 @@ void draw_home_screen()
                     DrawTextRect(tx, ry + S(40), tw, std::max(S(32), d.otd_row_h - S(46)),
                                  it.text.c_str(), ALIGN_LEFT | VALIGN_TOP | DOTS);
 
-                    draw_button(open_x, open_y, open_w, open_h, "Open", false);
+                    draw_button(open_x, open_y, open_w, open_h, tr("Open"), false);
                 }
             }
         }
@@ -665,14 +665,14 @@ void draw_home_screen()
         if (g_app.home_tab == TAB_SEARCH)
         {
             if (!g_app.search_suggestion.empty() || !g_app.search_exact_title.empty())
-                empty_msg = "No additional full-text matches.\nTap the suggestion above.";
+                empty_msg = tr("No additional full-text matches.\nTap the suggestion above.");
             else
-                empty_msg = "Tap the search bar above to look up any Wikipedia topic,\nor tap Random to explore an article.";
+                empty_msg = tr("Tap the search bar above to look up any Wikipedia topic,\nor tap Random to explore an article.");
         }
         else if (g_app.home_tab == TAB_SAVED)
-            empty_msg = "No saved offline articles yet.\nOpen any article and tap Save to keep it offline.";
+            empty_msg = tr("No saved offline articles yet.\nOpen any article and tap Save to keep it offline.");
         else
-            empty_msg = "Your reading history is empty.";
+            empty_msg = tr("Your reading history is empty.");
 
         SetFont(g_app.font_regular, 0x00555555);
         DrawTextRect(S(48), list_y + S(80), g_app.width - S(96), S(200), empty_msg, ALIGN_CENTER | VALIGN_TOP);
@@ -697,7 +697,7 @@ void draw_home_screen()
 
                 SetFont(g_app.font_small, 0x00444444);
                 DrawTextRect(S(28), ry + S(46), g_app.width - S(56), rh - S(54),
-                             sr.snippet.empty() ? "(No preview snippet)" : sr.snippet.c_str(),
+                             sr.snippet.empty() ? tr("(No preview snippet)") : sr.snippet.c_str(),
                              ALIGN_LEFT | VALIGN_TOP | DOTS);
             }
             else if (g_app.home_tab == TAB_SAVED)
@@ -717,13 +717,13 @@ void draw_home_screen()
                              m.display_title.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
                 char meta[128];
-                snprintf(meta, sizeof(meta), "Offline  |  Page %d  |  %s",
+                snprintf(meta, sizeof(meta), tr("Offline  |  Page %d  |  %s"),
                          m.last_page + 1, format_timestamp(m.updated_at).c_str());
                 SetFont(g_app.font_small, 0x00555555);
                 DrawTextRect(text_x, ry + S(48), text_w, S(30),
                              meta, ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
-                draw_button(g_app.width - rm_w - S(24), ry + (rh - rm_h) / 2, rm_w, rm_h, "Remove", false);
+                draw_button(g_app.width - rm_w - S(24), ry + (rh - rm_h) / 2, rm_w, rm_h, tr("Remove"), false);
             }
             else // TAB_HISTORY
             {
@@ -868,14 +868,14 @@ void draw_citation_popup()
     FillArea(p.x, p.y, p.w, p.hdr_h, hdr_bg);
     FillArea(p.x, p.y + p.hdr_h - 1, p.w, 1, col ? 0x00B8CBE0 : 0x00AAAAAA);
 
-    std::string title = "Reference";
+    std::string title = tr("Reference");
     if (!g_app.citation_popup_label.empty())
         title += " " + g_app.citation_popup_label;
     SetFont(g_app.font_bold, accent);
     DrawTextRect(p.x + S(18), p.y, p.close_x - p.x - S(26), p.hdr_h,
                  title.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
-    draw_button(p.close_x, p.close_y, p.close_w, p.close_h, "Close", false);
+    draw_button(p.close_x, p.close_y, p.close_w, p.close_h, tr("Close"), false);
 
     // Citation body text
     SetFont(g_app.font_regular, BLACK);
@@ -885,12 +885,12 @@ void draw_citation_popup()
     // Optional action buttons
     if (p.has_link)
     {
-        std::string lbl = "Open: " + (p.cit.link_label.empty() ? p.cit.link_title : p.cit.link_label);
+        std::string lbl = std::string(tr("Open: ")) + (p.cit.link_label.empty() ? p.cit.link_title : p.cit.link_label);
         draw_button(p.link_x, p.link_y, p.link_w, p.link_h, lbl.c_str(), false);
     }
     if (p.has_jump)
     {
-        draw_button(p.jump_x, p.jump_y, p.jump_w, p.jump_h, "View in References", false);
+        draw_button(p.jump_x, p.jump_y, p.jump_w, p.jump_h, tr("View in References"), false);
     }
 }
 
@@ -1105,24 +1105,24 @@ void draw_dict_popup()
     {
         SetFont(g_app.font_bold, accent);
         DrawTextRect(d.x + S(18), d.y, title_w, d.hdr_h,
-                     "Select PocketBook Dictionary", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+                     tr("Select PocketBook Dictionary"), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
     }
     else
     {
         std::string head = g_app.dict_headword.empty() ? g_app.dict_query_word : g_app.dict_headword;
         if (g_app.dict_match_status == LOOKUP_WORD_FOUND_SIMILAR)
-            head += "  (similar)";
+            head += std::string("  ") + tr("(similar)");
         SetFont(g_app.font_bold, accent);
         DrawTextRect(d.x + S(18), d.y + S(4), title_w, d.hdr_h / 2 + S(2),
                      head.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
-        std::string sub = g_app.dict_active_name.empty() ? "Dictionary" : g_app.dict_active_name;
+        std::string sub = g_app.dict_active_name.empty() ? tr("Dictionary") : g_app.dict_active_name;
         SetFont(g_app.font_small, 0x00444444);
         DrawTextRect(d.x + S(18), d.y + d.hdr_h / 2 + S(2), title_w, d.hdr_h / 2 - S(6),
                      sub.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
     }
 
-    draw_button(d.close_x, d.close_y, d.close_w, d.close_h, "Close", false);
+    draw_button(d.close_x, d.close_y, d.close_w, d.close_h, tr("Close"), false);
 
     // Body: either dictionary picker list or wrapped definition page
     if (g_app.dict_picker_open)
@@ -1166,8 +1166,8 @@ void draw_dict_popup()
     if (d.has_pager)
     {
         int cur_p = g_app.dict_picker_open ? g_app.dict_picker_page : g_app.dict_def_page;
-        draw_button(d.pg_prev_x, d.pg_y, d.pg_prev_w, d.pg_h, "Pg <", false, cur_p <= 0);
-        draw_button(d.pg_next_x, d.pg_y, d.pg_next_w, d.pg_h, "Pg >", false, cur_p >= total_pages - 1);
+        draw_button(d.pg_prev_x, d.pg_y, d.pg_prev_w, d.pg_h, tr("Pg <"), false, cur_p <= 0);
+        draw_button(d.pg_next_x, d.pg_y, d.pg_next_w, d.pg_h, tr("Pg >"), false, cur_p >= total_pages - 1);
         char pbuf[32];
         snprintf(pbuf, sizeof(pbuf), "%d / %d", cur_p + 1, total_pages);
         SetFont(g_app.font_small, 0x00444444);
@@ -1177,10 +1177,10 @@ void draw_dict_popup()
     // Footer buttons
     bool has_dict = !g_app.dict_active_name.empty();
     bool multi_dict = g_app.dict_available.size() > 1;
-    draw_button(d.prev_x, d.foot_y, d.prev_w, d.foot_h, "< Word", false, !has_dict || g_app.dict_picker_open);
-    draw_button(d.next_x, d.foot_y, d.next_w, d.foot_h, "Word >", false, !has_dict || g_app.dict_picker_open);
+    draw_button(d.prev_x, d.foot_y, d.prev_w, d.foot_h, tr("< Word"), false, !has_dict || g_app.dict_picker_open);
+    draw_button(d.next_x, d.foot_y, d.next_w, d.foot_h, tr("Word >"), false, !has_dict || g_app.dict_picker_open);
     draw_button(d.dict_x, d.foot_y, d.dict_w, d.foot_h,
-                g_app.dict_picker_open ? "Back" : "Dict", g_app.dict_picker_open, !multi_dict);
+                g_app.dict_picker_open ? tr("Back") : tr("Dict"), g_app.dict_picker_open, !multi_dict);
     draw_button(d.wiki_x, d.foot_y, d.wiki_w, d.foot_h, "Wiki", false);
 }
 
@@ -1248,11 +1248,11 @@ int draw_article_screen()
     draw_button(pad_x + back_w + gap_x, by, fwd_w, bh, ">", false, g_app.forward_stack.empty());
 
     int right_x = g_app.width - pad_x - home_w;
-    draw_button(right_x, by, home_w, bh, "Home", false);
+    draw_button(right_x, by, home_w, bh, tr("Home"), false);
 
     int save_x = right_x - gap_x - save_w;
     int save_col = g_app.settings.color_mode ? 0x00008833 : BLACK;
-    draw_button(save_x, by, save_w, bh, g_app.article_saved ? "Saved" : "Save", g_app.article_saved, false, save_col);
+    draw_button(save_x, by, save_w, bh, g_app.article_saved ? tr("Saved") : tr("Save"), g_app.article_saved, false, save_col);
 
     int title_x = pad_x + back_w + gap_x + fwd_w + S(14);
     int title_w = save_x - title_x - S(14);
@@ -1292,7 +1292,7 @@ int draw_article_screen()
         FillArea(fb.qx, fb.btn_y, fb.qw, fb.btn_h, q_bg);
         DrawRect(fb.qx, fb.btn_y, fb.qw, fb.btn_h, q_bd);
 
-        std::string qlbl = "Find: " + g_app.find_query;
+        std::string qlbl = std::string(tr("Find: ")) + g_app.find_query;
         SetFont(g_app.font_regular, BLACK);
         DrawTextRect(fb.qx + S(12), fb.btn_y, fb.qw - S(24), fb.btn_h,
                      qlbl.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
@@ -1324,11 +1324,11 @@ int draw_article_screen()
         int left_avail = g_app.width - 2 * pad - right_nav_total - S(14);
         int tool_w = std::max(S(56), (left_avail - 4 * gap) / 5);
 
-        draw_button(pad + 0 * (tool_w + gap), bby, tool_w, bbh, "TOC", false, g_app.parsed_article.sections.empty());
+        draw_button(pad + 0 * (tool_w + gap), bby, tool_w, bbh, tr("TOC"), false, g_app.parsed_article.sections.empty());
         draw_button(pad + 1 * (tool_w + gap), bby, tool_w, bbh, "Aa", false);
-        draw_button(pad + 2 * (tool_w + gap), bby, tool_w, bbh, "Lang", false, g_app.sorted_langlinks.empty());
-        draw_button(pad + 3 * (tool_w + gap), bby, tool_w, bbh, "Find", false);
-        draw_button(pad + 4 * (tool_w + gap), bby, tool_w, bbh, "Search", false);
+        draw_button(pad + 2 * (tool_w + gap), bby, tool_w, bbh, tr("Lang"), false, g_app.sorted_langlinks.empty());
+        draw_button(pad + 3 * (tool_w + gap), bby, tool_w, bbh, tr("Find"), false);
+        draw_button(pad + 4 * (tool_w + gap), bby, tool_w, bbh, tr("Search"), false);
 
         int total_p = (int)g_app.paginated.pages.size();
         if (total_p < 1) total_p = 1;
@@ -1418,9 +1418,9 @@ void draw_goto_page_screen()
 
     FillArea(0, top_y, g_app.width, hh, WHITE);
     FillArea(0, top_y + hh - 2, g_app.width, 2, BLACK);
-    draw_button(S(18), top_y + (hh - bh) / 2, S(116), bh, "< Back", false);
+    draw_button(S(18), top_y + (hh - bh) / 2, S(116), bh, tr("< Back"), false);
     SetFont(g_app.font_title, BLACK);
-    DrawTextRect(S(152), top_y, g_app.width - S(180), hh, "Go to Page", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+    DrawTextRect(S(152), top_y, g_app.width - S(180), hh, tr("Go to Page"), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
     int total_p = (int)g_app.paginated.pages.size();
     if (total_p < 1) total_p = 1;
@@ -1438,7 +1438,7 @@ void draw_goto_page_screen()
     DrawTextRect(g.pad, g.bar_y - S(114), g.w, S(44), title_buf, ALIGN_CENTER | VALIGN_MIDDLE);
 
     // 2. Nearest section name preview
-    std::string sec_lbl = "Section: " + section_name_for_page(g_app.goto_target_page);
+    std::string sec_lbl = std::string(tr("Section: ")) + section_name_for_page(g_app.goto_target_page);
     SetFont(g_app.font_regular, g_app.settings.color_mode ? 0x001D4E89 : 0x00444444);
     DrawTextRect(g.pad, g.bar_y - S(62), g.w, S(38), sec_lbl.c_str(), ALIGN_CENTER | VALIGN_MIDDLE | DOTS);
 
@@ -1480,9 +1480,9 @@ void draw_goto_page_screen()
 
     // 5. Action row: Type Page # | Go to Page X
     int aw = (g.w - g.act_gap) / 2;
-    draw_button(g.pad, g.act_y, aw, g.act_h, "Type Page #...", false);
-    char go_lbl[48];
-    snprintf(go_lbl, sizeof(go_lbl), "Go to Page %d", g_app.goto_target_page + 1);
+    draw_button(g.pad, g.act_y, aw, g.act_h, tr("Type Page #..."), false);
+    char go_lbl[64];
+    snprintf(go_lbl, sizeof(go_lbl), tr("Go to Page %d"), g_app.goto_target_page + 1);
     draw_button(g.pad + aw + g.act_gap, g.act_y, aw, g.act_h, go_lbl, true);
 }
 
@@ -1501,12 +1501,12 @@ void draw_image_viewer_header()
 
     FillArea(0, top_y, g_app.width, hh, WHITE);
     FillArea(0, top_y + hh - 2, g_app.width, 2, BLACK);
-    draw_button(S(18), by, S(116), bh, "< Back", false);
+    draw_button(S(18), by, S(116), bh, tr("< Back"), false);
 
     int zoom_w = S(128);
     int zoom_x = g_app.width - S(18) - zoom_w;
     draw_button(zoom_x, by, zoom_w, bh,
-                g_app.viewer_zoomed ? "Fit" : "Zoom 2x", g_app.viewer_zoomed);
+                g_app.viewer_zoomed ? tr("Fit") : tr("Zoom 2x"), g_app.viewer_zoomed);
 
     int right_edge = zoom_x - S(12);
     if (is_anim)
@@ -1514,7 +1514,7 @@ void draw_image_viewer_header()
         int play_w = S(108);
         int play_x = zoom_x - S(10) - play_w;
         draw_button(play_x, by, play_w, bh,
-                    g_app.viewer_gif_playing ? "Pause" : "Play", !g_app.viewer_gif_playing);
+                    g_app.viewer_gif_playing ? tr("Pause") : tr("Play"), !g_app.viewer_gif_playing);
         right_edge = play_x - S(12);
     }
 
@@ -1532,7 +1532,7 @@ void draw_image_viewer_header()
     else if (g_app.viewer_src_w > 0 && g_app.viewer_src_h > 0)
         snprintf(vtitle, sizeof(vtitle), "Image (%dx%d)", g_app.viewer_src_w, g_app.viewer_src_h);
     else
-        snprintf(vtitle, sizeof(vtitle), "Image Viewer");
+        snprintf(vtitle, sizeof(vtitle), "%s", tr("Image Viewer"));
 
     SetFont(g_app.font_title, BLACK);
     DrawTextRect(S(152), top_y, std::max(S(60), right_edge - S(152)), hh,
@@ -1617,9 +1617,9 @@ void draw_toc_screen()
 
     FillArea(0, top_y, g_app.width, hh, WHITE);
     FillArea(0, top_y + hh - 2, g_app.width, 2, BLACK);
-    draw_button(S(18), top_y + (hh - bh) / 2, S(116), bh, "< Back", false);
+    draw_button(S(18), top_y + (hh - bh) / 2, S(116), bh, tr("< Back"), false);
     SetFont(g_app.font_title, BLACK);
-    DrawTextRect(S(152), top_y, g_app.width - S(180), hh, "Table of Contents", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+    DrawTextRect(S(152), top_y, g_app.width - S(180), hh, tr("Table of Contents"), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
     int total = (int)g_app.parsed_article.sections.size() + 1;
     int rpp = overlay_rows_per_page();
@@ -1640,7 +1640,7 @@ void draw_toc_screen()
         if (idx == 0)
         {
             SetFont(g_app.font_bold, BLACK);
-            DrawTextRect(S(28), ry, g_app.width - S(140), rh, "0. Top of Article", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+            DrawTextRect(S(28), ry, g_app.width - S(140), rh, tr("Top of Article (Introduction)"), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
             SetFont(g_app.font_small, 0x00555555);
             DrawTextRect(g_app.width - S(110), ry, S(86), rh, "p. 1", ALIGN_RIGHT | VALIGN_MIDDLE);
         }
@@ -1667,7 +1667,7 @@ void draw_toc_screen()
         }
     }
 
-    draw_footer_pagination(g_app.toc_page, total_pages, "Contents");
+    draw_footer_pagination(g_app.toc_page, total_pages, tr("Sections"));
 }
 
 void draw_langs_screen()
@@ -1682,16 +1682,52 @@ void draw_langs_screen()
 
     FillArea(0, top_y, g_app.width, hh, WHITE);
     FillArea(0, top_y + hh - 2, g_app.width, 2, BLACK);
-    draw_button(S(18), top_y + (hh - bh) / 2, S(116), bh, "< Back", false);
+    draw_button(S(18), top_y + (hh - bh) / 2, S(116), bh, tr("< Back"), false);
 
-    const char *hdr = g_app.langs_for_article ? "Article Languages" : "Wikipedia Language";
+    const char *hdr = g_app.langs_for_ui
+                          ? tr("Select UI Language")
+                          : (g_app.langs_for_article
+                                 ? tr("Read Article In Another Language")
+                                 : tr("Select Wikipedia Language"));
     SetFont(g_app.font_title, BLACK);
     DrawTextRect(S(152), top_y, g_app.width - S(180), hh, hdr, ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
     int rh = overlay_row_height();
     int rpp = overlay_rows_per_page();
 
-    if (!g_app.langs_for_article)
+    if (g_app.langs_for_ui)
+    {
+        int total = i18n_lang_count();
+        int total_pages = std::max(1, (total + rpp - 1) / rpp);
+        if (g_app.langs_page >= total_pages) g_app.langs_page = total_pages - 1;
+        if (g_app.langs_page < 0) g_app.langs_page = 0;
+
+        int start = g_app.langs_page * rpp;
+        int end = std::min(total, start + rpp);
+
+        for (int idx = start; idx < end; idx++)
+        {
+            int ry = list_top + (idx - start) * rh;
+            FillArea(S(20), ry + rh - 1, g_app.width - S(40), 1, 0x00CCCCCC);
+
+            bool active = (g_app.settings.ui_lang == i18n_lang_code(idx));
+            if (active)
+                FillArea(S(16), ry + S(4), g_app.width - S(32), rh - S(8),
+                         g_app.settings.color_mode ? 0x00E6EFF8 : 0x00EFEFEF);
+
+            std::string lbl = std::string(i18n_lang_name(idx)) + " (" + i18n_lang_code(idx) + ")";
+            SetFont(active ? g_app.font_bold : g_app.font_regular, BLACK);
+            DrawTextRect(S(32), ry, g_app.width - S(180), rh, lbl.c_str(), ALIGN_LEFT | VALIGN_MIDDLE);
+
+            if (active)
+            {
+                SetFont(g_app.font_bold, g_app.settings.color_mode ? 0x000050CC : BLACK);
+                DrawTextRect(g_app.width - S(160), ry, S(130), rh, tr("[Active]"), ALIGN_RIGHT | VALIGN_MIDDLE);
+            }
+        }
+        draw_footer_pagination(g_app.langs_page, total_pages, tr("Languages"));
+    }
+    else if (!g_app.langs_for_article)
     {
         int total = HOME_LANG_PRESET_COUNT + 1;
         int total_pages = std::max(1, (total + rpp - 1) / rpp);
@@ -1719,16 +1755,16 @@ void draw_langs_screen()
                 if (active)
                 {
                     SetFont(g_app.font_bold, g_app.settings.color_mode ? 0x001D4E89 : BLACK);
-                    DrawTextRect(g_app.width - S(160), ry, S(130), rh, "[Active]", ALIGN_RIGHT | VALIGN_MIDDLE);
+                    DrawTextRect(g_app.width - S(160), ry, S(130), rh, tr("[Active]"), ALIGN_RIGHT | VALIGN_MIDDLE);
                 }
             }
             else
             {
                 SetFont(g_app.font_bold, BLACK);
-                DrawTextRect(S(32), ry, g_app.width - S(64), rh, "Other language code (e.g. nl, pt, sv)...", ALIGN_LEFT | VALIGN_MIDDLE);
+                DrawTextRect(S(32), ry, g_app.width - S(64), rh, tr("Other language code (e.g. nl, pt, sv)..."), ALIGN_LEFT | VALIGN_MIDDLE);
             }
         }
-        draw_footer_pagination(g_app.langs_page, total_pages, "Languages");
+        draw_footer_pagination(g_app.langs_page, total_pages, tr("Languages"));
     }
     else
     {
@@ -1755,7 +1791,7 @@ void draw_langs_screen()
             SetFont(preferred ? g_app.font_bold : g_app.font_regular, BLACK);
             DrawTextRect(S(24) + badge_w + S(16), ry, g_app.width - badge_w - S(64), rh, lbl.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
         }
-        draw_footer_pagination(g_app.langs_page, total_pages, "Translations");
+        draw_footer_pagination(g_app.langs_page, total_pages, tr("Translations"));
     }
 }
 
@@ -1780,6 +1816,7 @@ struct SettingsLayout
     int colm_x, colm_y, colm_w;
     int refr_x, refr_y, refr_w;
     int lang_x, lang_y, lang_w;
+    int uilang_x, uilang_y, uilang_w;
     int reload_x, reload_y, reload_w;
     bool has_reload;
     int stor_x, stor_y, stor_w;
@@ -1824,7 +1861,7 @@ SettingsLayout compute_settings_layout()
         s.stat_x = s.col1_x; s.stat_w = half_w; s.stat_y = ly + lbl_h;
         s.disc_x = s.col1_x + half_w + s.gap; s.disc_w = s.col_w - half_w - s.gap; s.disc_y = s.stat_y;
 
-        // Right column: Display Mode, E-Ink Full Refresh, Default Language, Actions
+        // Right column: Display Mode, E-Ink Full Refresh, Wikipedia Language, UI Language, Actions
         int ry = top_content + S(14);
         s.colm_x = s.col2_x; s.colm_w = s.col_w; s.colm_y = ry + lbl_h;
         ry = s.colm_y + s.bh + sec_gap;
@@ -1835,10 +1872,13 @@ SettingsLayout compute_settings_layout()
         s.lang_x = s.col2_x; s.lang_w = s.col_w; s.lang_y = ry + lbl_h;
         ry = s.lang_y + s.bh + sec_gap;
 
+        s.uilang_x = s.col2_x; s.uilang_w = s.col_w; s.uilang_y = ry + lbl_h;
+        ry = s.uilang_y + s.bh + sec_gap;
+
         if (s.has_reload)
         {
             s.reload_x = s.col2_x; s.reload_w = s.col_w; s.reload_y = ry + lbl_h;
-            ry = s.reload_y + s.bh + S(12);
+            ry = s.reload_y + s.bh + S(10);
             s.stor_x = s.col2_x; s.stor_w = s.col_w; s.stor_y = ry;
         }
         else
@@ -1857,11 +1897,11 @@ SettingsLayout compute_settings_layout()
         s.col_w = g_app.width - 2 * s.pad;
         s.col1_x = s.pad;
         s.col2_x = s.pad;
-        s.bh = S(44);
-        int lbl_h = S(26);
-        int sec_gap = S(10);
+        s.bh = S(42);
+        int lbl_h = S(24);
+        int sec_gap = S(8);
 
-        int y = top_content + S(12);
+        int y = top_content + S(10);
         s.font_x = s.pad; s.font_w = s.col_w; s.font_y = y + lbl_h;
         y = s.font_y + s.bh + sec_gap;
 
@@ -1886,12 +1926,15 @@ SettingsLayout compute_settings_layout()
         y = s.stat_y + s.bh + sec_gap;
 
         s.lang_x = s.pad; s.lang_w = s.col_w; s.lang_y = y + lbl_h;
-        y = s.lang_y + s.bh + S(20);
+        y = s.lang_y + s.bh + sec_gap;
+
+        s.uilang_x = s.pad; s.uilang_w = s.col_w; s.uilang_y = y + lbl_h;
+        y = s.uilang_y + s.bh + S(16);
 
         if (s.has_reload)
         {
             s.reload_x = s.pad; s.reload_w = s.col_w; s.reload_y = y;
-            y += s.bh + S(10);
+            y += s.bh + S(8);
         }
         else
         {
@@ -1899,7 +1942,7 @@ SettingsLayout compute_settings_layout()
         }
 
         s.stor_x = s.pad; s.stor_w = s.col_w; s.stor_y = y;
-        s.note_x = s.pad; s.note_w = s.col_w; s.note_y = s.stor_y + s.bh + S(8);
+        s.note_x = s.pad; s.note_w = s.col_w; s.note_y = s.stor_y + s.bh + S(6);
     }
 
     return s;
@@ -1916,113 +1959,126 @@ void draw_settings_screen()
 
     FillArea(0, top_y, g_app.width, hh, WHITE);
     FillArea(0, top_y + hh - 2, g_app.width, 2, BLACK);
-    draw_button(S(18), top_y + (hh - bh) / 2, S(116), bh, "< Back", false);
+    draw_button(S(18), top_y + (hh - bh) / 2, S(116), bh, tr("< Back"), false);
     SetFont(g_app.font_title, BLACK);
-    DrawTextRect(S(152), top_y, g_app.width - S(180), hh, "Reading & App Settings", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+    DrawTextRect(S(152), top_y, g_app.width - S(180), hh, tr("Reading & App Settings"), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
     SettingsLayout s = compute_settings_layout();
-    int lbl_off = s.landscape ? S(28) : S(26);
-    int lbl_h = S(26);
+    int lbl_off = s.landscape ? S(28) : S(24);
+    int lbl_h = S(24);
 
     // 1. Font Size
     SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(s.font_x, s.font_y - lbl_off, s.font_w, lbl_h, "Font Size", ALIGN_LEFT | VALIGN_MIDDLE);
-    const char *sz_labels[4] = {"Small", "Medium", "Large", "XL"};
+    DrawTextRect(s.font_x, s.font_y - lbl_off, s.font_w, lbl_h, tr("Font Size"), ALIGN_LEFT | VALIGN_MIDDLE);
+    const char *sz_labels[4] = {tr("Small"), tr("Medium"), tr("Large"), "XL"};
     int bw4 = (s.font_w - 3 * s.gap) / 4;
     for (int i = 0; i < 4; i++)
         draw_button(s.font_x + i * (bw4 + s.gap), s.font_y, bw4, s.bh, sz_labels[i], g_app.settings.font_size_idx == i);
 
     // 2. Typeface
     SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(s.face_x, s.face_y - lbl_off, s.face_w, lbl_h, "Typeface", ALIGN_LEFT | VALIGN_MIDDLE);
+    DrawTextRect(s.face_x, s.face_y - lbl_off, s.face_w, lbl_h, tr("Typeface"), ALIGN_LEFT | VALIGN_MIDDLE);
     int bw2_f = (s.face_w - s.gap) / 2;
-    draw_button(s.face_x, s.face_y, bw2_f, s.bh, "Serif (Book)", g_app.settings.use_serif);
-    draw_button(s.face_x + bw2_f + s.gap, s.face_y, bw2_f, s.bh, "Sans-Serif", !g_app.settings.use_serif);
+    draw_button(s.face_x, s.face_y, bw2_f, s.bh, tr("Serif (Book)"), g_app.settings.use_serif);
+    draw_button(s.face_x + bw2_f + s.gap, s.face_y, bw2_f, s.bh, tr("Sans-Serif"), !g_app.settings.use_serif);
 
     // 3. Inline Images
     SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(s.img_x, s.img_y - lbl_off, s.img_w, lbl_h, "Inline Images", ALIGN_LEFT | VALIGN_MIDDLE);
+    DrawTextRect(s.img_x, s.img_y - lbl_off, s.img_w, lbl_h, tr("Inline Images"), ALIGN_LEFT | VALIGN_MIDDLE);
     int bw2_i = (s.img_w - s.gap) / 2;
-    draw_button(s.img_x, s.img_y, bw2_i, s.bh, "Show Images", g_app.settings.show_images);
-    draw_button(s.img_x + bw2_i + s.gap, s.img_y, bw2_i, s.bh, "Text Only", !g_app.settings.show_images);
+    draw_button(s.img_x, s.img_y, bw2_i, s.bh, tr("Show Images"), g_app.settings.show_images);
+    draw_button(s.img_x + bw2_i + s.gap, s.img_y, bw2_i, s.bh, tr("Text Only"), !g_app.settings.show_images);
 
     // 4. References & Footnotes
     SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(s.ref_x, s.ref_y - lbl_off, s.ref_w, lbl_h, "References & Footnotes", ALIGN_LEFT | VALIGN_MIDDLE);
+    DrawTextRect(s.ref_x, s.ref_y - lbl_off, s.ref_w, lbl_h, tr("References & Footnotes"), ALIGN_LEFT | VALIGN_MIDDLE);
     int bw3_r = (s.ref_w - 2 * s.gap) / 3;
-    draw_button(s.ref_x, s.ref_y, bw3_r, s.bh, "Off", g_app.settings.ref_mode == 0);
-    draw_button(s.ref_x + bw3_r + s.gap, s.ref_y, bw3_r, s.bh, "Popups", g_app.settings.ref_mode == 1);
-    draw_button(s.ref_x + 2 * (bw3_r + s.gap), s.ref_y, bw3_r, s.bh, "Full", g_app.settings.ref_mode == 2);
+    draw_button(s.ref_x, s.ref_y, bw3_r, s.bh, tr("Off"), g_app.settings.ref_mode == 0);
+    draw_button(s.ref_x + bw3_r + s.gap, s.ref_y, bw3_r, s.bh, tr("Popups"), g_app.settings.ref_mode == 1);
+    draw_button(s.ref_x + 2 * (bw3_r + s.gap), s.ref_y, bw3_r, s.bh, tr("Full"), g_app.settings.ref_mode == 2);
 
     // 5. Display Mode (RGB Color / Grayscale)
     SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(s.colm_x, s.colm_y - lbl_off, s.colm_w, lbl_h, "Display Mode", ALIGN_LEFT | VALIGN_MIDDLE);
+    DrawTextRect(s.colm_x, s.colm_y - lbl_off, s.colm_w, lbl_h, tr("Display Mode"), ALIGN_LEFT | VALIGN_MIDDLE);
     int bw2_c = (s.colm_w - s.gap) / 2;
-    draw_button(s.colm_x, s.colm_y, bw2_c, s.bh, "Color (RGB)", g_app.settings.color_mode);
-    draw_button(s.colm_x + bw2_c + s.gap, s.colm_y, bw2_c, s.bh, "Grayscale", !g_app.settings.color_mode);
+    draw_button(s.colm_x, s.colm_y, bw2_c, s.bh, tr("Color (RGB)"), g_app.settings.color_mode);
+    draw_button(s.colm_x + bw2_c + s.gap, s.colm_y, bw2_c, s.bh, tr("Grayscale"), !g_app.settings.color_mode);
 
     // 6. E-Ink Full Refresh Cadence
     SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(s.refr_x, s.refr_y - lbl_off, s.refr_w, lbl_h, "E-Ink Full Refresh", ALIGN_LEFT | VALIGN_MIDDLE);
+    DrawTextRect(s.refr_x, s.refr_y - lbl_off, s.refr_w, lbl_h, tr("E-Ink Full Refresh"), ALIGN_LEFT | VALIGN_MIDDLE);
     static const int REFR_VALS[5] = {1, 3, 5, 10, 0};
-    static const char *REFR_LBLS[5] = {"Every", "3 pg", "5 pg", "10 pg", "Never"};
+    const char *refr_lbls[5] = {tr("Every"), tr("3 pg"), tr("5 pg"), tr("10 pg"), tr("Never")};
     int bw5_rf = (s.refr_w - 4 * s.gap) / 5;
     for (int i = 0; i < 5; i++)
     {
         int rx = s.refr_x + i * (bw5_rf + s.gap);
         int rw = (i == 4) ? (s.refr_x + s.refr_w - rx) : bw5_rf;
-        draw_button(rx, s.refr_y, rw, s.bh, REFR_LBLS[i], g_app.settings.full_refresh_every == REFR_VALS[i]);
+        draw_button(rx, s.refr_y, rw, s.bh, refr_lbls[i], g_app.settings.full_refresh_every == REFR_VALS[i]);
     }
 
     // 7. Status Bar & Home Discovery (side-by-side compact toggles)
     SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(s.stat_x, s.stat_y - lbl_off, s.stat_w, lbl_h, "Top Status Bar", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+    DrawTextRect(s.stat_x, s.stat_y - lbl_off, s.stat_w, lbl_h, tr("Top Status Bar"), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
     int bw2_st = (s.stat_w - s.gap) / 2;
-    draw_button(s.stat_x, s.stat_y, bw2_st, s.bh, "Show", g_app.settings.show_status_bar);
-    draw_button(s.stat_x + bw2_st + s.gap, s.stat_y, s.stat_w - bw2_st - s.gap, s.bh, "Hide", !g_app.settings.show_status_bar);
+    draw_button(s.stat_x, s.stat_y, bw2_st, s.bh, tr("Show"), g_app.settings.show_status_bar);
+    draw_button(s.stat_x + bw2_st + s.gap, s.stat_y, s.stat_w - bw2_st - s.gap, s.bh, tr("Hide"), !g_app.settings.show_status_bar);
 
     SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(s.disc_x, s.disc_y - lbl_off, s.disc_w, lbl_h, "Home Discovery", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
+    DrawTextRect(s.disc_x, s.disc_y - lbl_off, s.disc_w, lbl_h, tr("Home Discovery"), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
     int bw2_dc = (s.disc_w - s.gap) / 2;
-    draw_button(s.disc_x, s.disc_y, bw2_dc, s.bh, "On", g_app.settings.show_discovery);
-    draw_button(s.disc_x + bw2_dc + s.gap, s.disc_y, s.disc_w - bw2_dc - s.gap, s.bh, "Off", !g_app.settings.show_discovery);
+    draw_button(s.disc_x, s.disc_y, bw2_dc, s.bh, tr("On"), g_app.settings.show_discovery);
+    draw_button(s.disc_x + bw2_dc + s.gap, s.disc_y, s.disc_w - bw2_dc - s.gap, s.bh, tr("Off"), !g_app.settings.show_discovery);
 
-    // 6. Default Language
+    // 8. Default Wikipedia Language
     SetFont(g_app.font_bold, BLACK);
-    DrawTextRect(s.lang_x, s.lang_y - lbl_off, s.lang_w, lbl_h, "Default Wikipedia Language", ALIGN_LEFT | VALIGN_MIDDLE);
+    DrawTextRect(s.lang_x, s.lang_y - lbl_off, s.lang_w, lbl_h, tr("Default Wikipedia Language"), ALIGN_LEFT | VALIGN_MIDDLE);
     int bw3 = (s.lang_w - 2 * s.gap) / 3;
     draw_button(s.lang_x, s.lang_y, bw3, s.bh, "English (EN)", g_app.settings.lang == "en");
     draw_button(s.lang_x + bw3 + s.gap, s.lang_y, bw3, s.bh, "Čeština (CS)", g_app.settings.lang == "cs");
     std::string other_lbl = (g_app.settings.lang != "en" && g_app.settings.lang != "cs")
-                                ? ("Other (" + to_upper_ascii(g_app.settings.lang) + ")")
-                                : "Other...";
-    draw_button(s.lang_x + 2 * (bw3 + s.gap), s.lang_y, bw3, s.bh, other_lbl.c_str(),
+                                ? (std::string(tr("Other...")) + " (" + to_upper_ascii(g_app.settings.lang) + ")")
+                                : tr("Other...");
+    draw_button(s.lang_x + 2 * (bw3 + s.gap), s.lang_y, s.lang_w - 2 * (bw3 + s.gap), s.bh, other_lbl.c_str(),
                 g_app.settings.lang != "en" && g_app.settings.lang != "cs");
 
-    // 7. Article / Storage Actions
+    // 9. UI Language
+    SetFont(g_app.font_bold, BLACK);
+    DrawTextRect(s.uilang_x, s.uilang_y - lbl_off, s.uilang_w, lbl_h, tr("UI Language"), ALIGN_LEFT | VALIGN_MIDDLE);
+    int bw3_ui = (s.uilang_w - 2 * s.gap) / 3;
+    draw_button(s.uilang_x, s.uilang_y, bw3_ui, s.bh, "English", g_app.settings.ui_lang == "en");
+    draw_button(s.uilang_x + bw3_ui + s.gap, s.uilang_y, bw3_ui, s.bh, "Čeština", g_app.settings.ui_lang == "cs");
+    bool ui_other = (g_app.settings.ui_lang != "en" && g_app.settings.ui_lang != "cs");
+    std::string ui_other_lbl = ui_other
+                                   ? (std::string(i18n_lang_name(i18n_get_lang_index())))
+                                   : tr("Other...");
+    draw_button(s.uilang_x + 2 * (bw3_ui + s.gap), s.uilang_y, s.uilang_w - 2 * (bw3_ui + s.gap), s.bh,
+                ui_other_lbl.c_str(), ui_other);
+
+    // 10. Article / Storage Actions
     if (s.landscape)
     {
         SetFont(g_app.font_bold, BLACK);
         int act_lbl_y = (s.has_reload ? s.reload_y : s.stor_y) - lbl_off;
-        DrawTextRect(s.stor_x, act_lbl_y, s.stor_w, lbl_h, "Article & Storage", ALIGN_LEFT | VALIGN_MIDDLE);
+        DrawTextRect(s.stor_x, act_lbl_y, s.stor_w, lbl_h, tr("Article & Storage"), ALIGN_LEFT | VALIGN_MIDDLE);
     }
     else
     {
-        FillArea(s.pad, s.lang_y + s.bh + S(20), s.col_w, 1, 0x00AAAAAA);
+        FillArea(s.pad, s.uilang_y + s.bh + S(10), s.col_w, 1, 0x00AAAAAA);
     }
 
     if (s.has_reload)
-        draw_button(s.reload_x, s.reload_y, s.reload_w, s.bh, "Reload Current Article from Wikipedia", false);
+        draw_button(s.reload_x, s.reload_y, s.reload_w, s.bh, tr("Reload Current Article from Wikipedia"), false);
 
     int bw2_s = (s.stor_w - s.gap) / 2;
-    draw_button(s.stor_x, s.stor_y, bw2_s, s.bh, "Clear History", false);
-    draw_button(s.stor_x + bw2_s + s.gap, s.stor_y, bw2_s, s.bh, "Clear Unsaved Cache", false);
+    draw_button(s.stor_x, s.stor_y, bw2_s, s.bh, tr("Clear History"), false);
+    draw_button(s.stor_x + bw2_s + s.gap, s.stor_y, s.stor_w - bw2_s - s.gap, s.bh, tr("Clear Unsaved Cache"), false);
 
     icanvas *cv = GetCanvas();
     int fb_bpp = cv ? cv->depth : 0;
-    char note_buf[160];
+    char note_buf[200];
     snprintf(note_buf, sizeof(note_buf),
-             "Note: Clearing cache keeps Saved Offline articles intact.  (Display: %d-bit)", fb_bpp);
+             tr("Note: Clearing cache keeps Saved Offline articles intact.  (Display: %d-bit)"), fb_bpp);
     SetFont(g_app.font_small, 0x00555555);
     DrawTextRect(s.note_x, s.note_y, s.note_w, S(34), note_buf, ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 }
@@ -2122,6 +2178,7 @@ void handle_home_tap(int x, int y)
         if (x >= g_app.width - exit_w - lang_w - pad_r - gap_h)
         {
             g_app.langs_for_article = false;
+            g_app.langs_for_ui = false;
             g_app.langs_page = 0;
             g_app.return_state = STATE_HOME;
             g_app.state = STATE_LANGS;
@@ -2599,6 +2656,7 @@ void handle_article_tap(int x, int y)
             else if (idx == 2 && !g_app.sorted_langlinks.empty())
             {
                 g_app.langs_for_article = true;
+                g_app.langs_for_ui = false;
                 g_app.langs_page = 0;
                 g_app.return_state = STATE_ARTICLE;
                 g_app.state = STATE_LANGS;
@@ -2889,7 +2947,8 @@ void handle_langs_tap(int x, int y)
     {
         if (x < S(160))
         {
-            g_app.state = g_app.return_state;
+            g_app.state = g_app.langs_for_ui ? STATE_SETTINGS : g_app.return_state;
+            g_app.langs_for_ui = false;
             ui_draw_current_screen(true);
         }
         return;
@@ -2906,7 +2965,19 @@ void handle_langs_tap(int x, int y)
     int idx = g_app.langs_page * overlay_rows_per_page() + row;
     if (row < 0 || idx < 0) return;
 
-    if (!g_app.langs_for_article)
+    if (g_app.langs_for_ui)
+    {
+        if (idx < i18n_lang_count())
+        {
+            g_app.settings.ui_lang = i18n_lang_code(idx);
+            i18n_set_lang(g_app.settings.ui_lang);
+            storage_save_settings(g_app.settings);
+            g_app.langs_for_ui = false;
+            g_app.state = STATE_SETTINGS;
+            ui_draw_current_screen(true);
+        }
+    }
+    else if (!g_app.langs_for_article)
     {
         if (idx < HOME_LANG_PRESET_COUNT)
         {
@@ -3088,6 +3159,42 @@ void handle_settings_tap(int x, int y)
         else if (idx == 2)
         {
             g_app.langs_for_article = false;
+            g_app.langs_for_ui = false;
+            g_app.langs_page = 0;
+            g_app.state = STATE_LANGS;
+            ui_draw_current_screen(true);
+        }
+        return;
+    }
+
+    if (in_rect(x, y, s.uilang_x, s.uilang_y, s.uilang_w, s.bh))
+    {
+        int bw3 = (s.uilang_w - 2 * s.gap) / 3;
+        int idx = (x - s.uilang_x) / (bw3 + s.gap);
+        if (idx == 0)
+        {
+            if (g_app.settings.ui_lang != "en")
+            {
+                g_app.settings.ui_lang = "en";
+                i18n_set_lang("en");
+                storage_save_settings(g_app.settings);
+                ui_draw_current_screen(false);
+            }
+        }
+        else if (idx == 1)
+        {
+            if (g_app.settings.ui_lang != "cs")
+            {
+                g_app.settings.ui_lang = "cs";
+                i18n_set_lang("cs");
+                storage_save_settings(g_app.settings);
+                ui_draw_current_screen(false);
+            }
+        }
+        else if (idx == 2)
+        {
+            g_app.langs_for_article = false;
+            g_app.langs_for_ui = true;
             g_app.langs_page = 0;
             g_app.state = STATE_LANGS;
             ui_draw_current_screen(true);
@@ -3107,26 +3214,26 @@ void handle_settings_tap(int x, int y)
         int bw2 = (s.stor_w - s.gap) / 2;
         if (x < s.stor_x + bw2 + s.gap / 2)
         {
-            int ans = DialogSynchro(ICON_QUESTION, "Clear History",
-                                    "Clear all reading history entries?", "Clear", "Cancel", NULL);
+            int ans = DialogSynchro(ICON_QUESTION, tr("Clear History"),
+                                    tr("Clear all reading history entries?"), tr("Remove"), tr("Cancel"), NULL);
             if (ans == 1)
             {
                 storage_clear_history();
                 refresh_home_lists();
-                Message(ICON_INFORMATION, "Done", "Reading history cleared.", 1600);
+                Message(ICON_INFORMATION, tr("Done"), tr("Reading history cleared."), 1600);
             }
             ui_draw_current_screen(true);
         }
         else
         {
-            int ans = DialogSynchro(ICON_QUESTION, "Clear Cache",
-                                    "Clear cached articles and images? Saved articles will be kept.",
-                                    "Clear", "Cancel", NULL);
+            int ans = DialogSynchro(ICON_QUESTION, tr("Clear Cache"),
+                                    tr("Clear cached articles and images? Saved articles will be kept."),
+                                    tr("Remove"), tr("Cancel"), NULL);
             if (ans == 1)
             {
                 storage_clear_unsaved_cache();
                 image_memcache_clear();
-                Message(ICON_INFORMATION, "Done", "Unsaved cache cleared.", 1600);
+                Message(ICON_INFORMATION, tr("Done"), tr("Unsaved cache cleared."), 1600);
             }
             ui_draw_current_screen(true);
         }
@@ -3418,7 +3525,9 @@ void ui_handle_next_key()
     }
     else if (g_app.state == STATE_LANGS)
     {
-        int total = g_app.langs_for_article ? (int)g_app.sorted_langlinks.size() : (HOME_LANG_PRESET_COUNT + 1);
+        int total = g_app.langs_for_ui
+                        ? i18n_lang_count()
+                        : (g_app.langs_for_article ? (int)g_app.sorted_langlinks.size() : (HOME_LANG_PRESET_COUNT + 1));
         int tp = std::max(1, (total + overlay_rows_per_page() - 1) / overlay_rows_per_page());
         if (g_app.langs_page + 1 < tp)
         {
@@ -3458,7 +3567,15 @@ void ui_handle_back_key()
     }
     if (g_app.state == STATE_LANGS || g_app.state == STATE_SETTINGS)
     {
-        g_app.state = g_app.return_state;
+        if (g_app.state == STATE_LANGS && g_app.langs_for_ui)
+        {
+            g_app.langs_for_ui = false;
+            g_app.state = STATE_SETTINGS;
+        }
+        else
+        {
+            g_app.state = g_app.return_state;
+        }
         ui_draw_current_screen(true);
         return;
     }
@@ -3510,18 +3627,18 @@ void ui_handle_back_key()
 void ui_open_search_keyboard()
 {
     snprintf(g_app.kbd_buf, sizeof(g_app.kbd_buf), "%s", g_app.last_search_query.c_str());
-    std::string prompt = "Search Wikipedia (" + to_upper_ascii(g_app.settings.lang) + ")";
+    std::string prompt = std::string(tr("Search Wikipedia")) + " (" + to_upper_ascii(g_app.settings.lang) + ")";
     OpenKeyboard(prompt.c_str(), g_app.kbd_buf, (int)sizeof(g_app.kbd_buf) - 1, KBD_NORMAL, on_search_keyboard_done);
 }
 
 void ui_open_find_keyboard()
 {
     snprintf(g_app.kbd_buf, sizeof(g_app.kbd_buf), "%s", g_app.find_query.c_str());
-    OpenKeyboard("Find in article", g_app.kbd_buf, (int)sizeof(g_app.kbd_buf) - 1, KBD_NORMAL, on_find_keyboard_done);
+    OpenKeyboard(tr("Find in article"), g_app.kbd_buf, (int)sizeof(g_app.kbd_buf) - 1, KBD_NORMAL, on_find_keyboard_done);
 }
 
 void ui_open_custom_lang_keyboard()
 {
     snprintf(g_app.kbd_buf, sizeof(g_app.kbd_buf), "%s", g_app.settings.lang.c_str());
-    OpenKeyboard("Wikipedia language code (e.g. en, cs, de)", g_app.kbd_buf, 16, KBD_NORMAL, on_custom_lang_keyboard_done);
+    OpenKeyboard(tr("Wikipedia language code (e.g. en, cs, de)"), g_app.kbd_buf, 16, KBD_NORMAL, on_custom_lang_keyboard_done);
 }

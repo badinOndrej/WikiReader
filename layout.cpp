@@ -1,4 +1,5 @@
 #include "layout.h"
+#include "i18n.h"
 #include "image_loader.h"
 #include "utils.h"
 
@@ -1498,7 +1499,7 @@ void draw_image_slot_result(const PageImageSlot &slot, ibitmap *bmp, const Reade
         DrawRect(slot.x, slot.y, slot.w, slot.h, 0x00AAAAAA);
         SetFont(fonts.get(FROLE_CAPTION), 0x00555555);
         DrawTextRect(slot.x + 12, slot.y, slot.w - 24, slot.h,
-                     "[Image unavailable]", ALIGN_CENTER | VALIGN_MIDDLE);
+                     tr("[Image unavailable]"), ALIGN_CENTER | VALIGN_MIDDLE);
     }
 }
 } // namespace
@@ -1992,11 +1993,11 @@ void render_layout_page(const LayoutPage &page, const ReaderFonts &fonts,
             DrawRect(slot.x, slot.y, slot.w, slot.h, bd);
             DrawRect(slot.x + 1, slot.y + 1, slot.w - 2, slot.h - 2, bd);
 
-            char msg[64];
+            char msg[96];
             if (total_pending > 1)
-                snprintf(msg, sizeof(msg), "Loading image %d / %d...", pending_idx, total_pending);
+                snprintf(msg, sizeof(msg), tr("Loading image %d / %d..."), pending_idx, total_pending);
             else
-                snprintf(msg, sizeof(msg), "Loading image...");
+                snprintf(msg, sizeof(msg), "%s", tr("Loading image..."));
 
             SetFont(fonts.get(FROLE_CAPTION), fg);
             DrawTextRect(slot.x + 12, slot.y, slot.w - 24, slot.h,

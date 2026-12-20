@@ -29,7 +29,8 @@ struct HistoryItem
 
 struct AppSettings
 {
-    std::string lang;       // default "en"
+    std::string lang;       // default "en" (Wikipedia content language)
+    std::string ui_lang;    // default "en" (app interface language)
     int font_size_idx;      // 0=Small, 1=Medium, 2=Large, 3=XL
     bool use_serif;         // true=LiberationSerif, false=LiberationSans
     bool show_images;       // true=load & render inline images
@@ -41,7 +42,7 @@ struct AppSettings
     std::string dict_name;  // preferred PocketBook dictionary name (empty = auto)
 
     AppSettings()
-        : lang("en"), font_size_idx(1), use_serif(true),
+        : lang("en"), ui_lang("en"), font_size_idx(1), use_serif(true),
           show_images(true), color_mode(true), show_status_bar(true),
           show_discovery(true), ref_mode(1), full_refresh_every(5) {}
 };
