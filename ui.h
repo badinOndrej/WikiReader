@@ -14,7 +14,7 @@ void ui_handle_prev_key();
 void ui_handle_next_key();
 void ui_handle_back_key();
 
-void ui_open_search_keyboard();
+void ui_open_search_keyboard(bool prefill = true);
 void ui_open_find_keyboard();
 void ui_open_custom_lang_keyboard();
 

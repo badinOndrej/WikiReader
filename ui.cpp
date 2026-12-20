@@ -383,6 +383,56 @@ int overlay_rows_per_page()
 // ============================================================================
 // Screen Renderers
 // ============================================================================
+struct HomeSearchBarLayout
+{
+    int sy, sh;
+    int input_x, input_y, input_w, input_h;
+    bool has_clear;
+    int clr_x, clr_w;
+    int sbtn_x, sbtn_w;
+};
+
+HomeSearchBarLayout compute_home_search_bar_layout()
+{
+    HomeSearchBarLayout b;
+    b.sy = g_app.ui.header_bottom();
+    b.sh = g_app.ui.search_h;
+    int pad = S(20);
+    int gap = S(10);
+    b.input_x = pad;
+    b.input_y = b.sy + S(12);
+    b.input_h = b.sh - 2 * S(12);
+    b.sbtn_w = S(148);
+    b.sbtn_x = g_app.width - pad - b.sbtn_w;
+
+    b.has_clear = !g_app.last_search_query.empty() ||
+                  !g_app.search_results.empty() ||
+                  !g_app.search_suggestion.empty() ||
+                  !g_app.search_exact_title.empty();
+    if (b.has_clear)
+    {
+        b.clr_w = S(64);
+        b.clr_x = b.sbtn_x - gap - b.clr_w;
+        b.input_w = std::max(S(100), b.clr_x - gap - b.input_x);
+    }
+    else
+    {
+        b.clr_w = 0;
+        b.clr_x = 0;
+        b.input_w = std::max(S(100), b.sbtn_x - gap - b.input_x);
+    }
+    return b;
+}
+
+void clear_home_search()
+{
+    g_app.last_search_query.clear();
+    g_app.search_results.clear();
+    g_app.search_suggestion.clear();
+    g_app.search_exact_title.clear();
+    g_app.home_page = 0;
+}
+
 void draw_home_screen()
 {
     ClearScreen();
@@ -412,32 +462,31 @@ void draw_home_screen()
     draw_button(g_app.width - exit_w - lang_w - pad_r - gap_h, by, lang_w, btn_h, lang_lbl.c_str(), false);
     draw_button(g_app.width - exit_w - pad_r, by, exit_w, btn_h, tr("Exit"), false);
 
-    // 2. Search bar
-    int sy = top_y + hh;
-    int sbtn_w = S(148);
-    int input_x = S(20);
-    int input_y = sy + S(12);
-    int input_h = sh - 2 * S(12);
-    int input_w = g_app.width - sbtn_w - 2 * S(20) - S(12);
+    // 2. Search bar (with 1-tap Clear button when a query/results are present)
+    HomeSearchBarLayout sb = compute_home_search_bar_layout();
+    int sy = sb.sy;
 
-    FillArea(input_x, input_y, input_w, input_h, 0x00F6F6F6);
-    DrawRect(input_x, input_y, input_w, input_h, BLACK);
-    DrawRect(input_x + 1, input_y + 1, input_w - 2, input_h - 2, BLACK);
+    FillArea(sb.input_x, sb.input_y, sb.input_w, sb.input_h, 0x00F6F6F6);
+    DrawRect(sb.input_x, sb.input_y, sb.input_w, sb.input_h, BLACK);
+    DrawRect(sb.input_x + 1, sb.input_y + 1, sb.input_w - 2, sb.input_h - 2, BLACK);
 
     if (g_app.last_search_query.empty())
     {
         SetFont(g_app.font_regular, 0x00666666);
-        DrawTextRect(input_x + S(16), input_y, input_w - S(32), input_h,
+        DrawTextRect(sb.input_x + S(16), sb.input_y, sb.input_w - S(32), sb.input_h,
                      tr("Tap to search Wikipedia..."), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
     }
     else
     {
         SetFont(g_app.font_regular, BLACK);
-        DrawTextRect(input_x + S(16), input_y, input_w - S(32), input_h,
+        DrawTextRect(sb.input_x + S(16), sb.input_y, sb.input_w - S(32), sb.input_h,
                      g_app.last_search_query.c_str(), ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
     }
 
-    draw_button(input_x + input_w + S(12), input_y, sbtn_w, input_h, tr("Search"), true);
+    if (sb.has_clear)
+        draw_button(sb.clr_x, sb.input_y, sb.clr_w, sb.input_h, "×", false);
+
+    draw_button(sb.sbtn_x, sb.input_y, sb.sbtn_w, sb.input_h, tr("Search"), true);
 
     // 3. Tabs / Actions bar (5 buttons: Results | Saved | History | Random | Settings)
     int ty = sy + sh;
@@ -2096,6 +2145,7 @@ void on_search_keyboard_done(char *text)
     std::string q = trim_whitespace(text);
     if (q.empty())
     {
+        clear_home_search();
         ui_draw_current_screen(true);
         return;
     }
@@ -2112,6 +2162,7 @@ void on_find_keyboard_done(char *text)
     std::string q = trim_whitespace(text);
     if (q.empty())
     {
+        g_app.find_query.clear();
         clear_find_in_article();
         ui_draw_current_screen(true);
         return;
@@ -2191,7 +2242,14 @@ void handle_home_tap(int x, int y)
     // 2. Search bar
     if (y < hb + sh)
     {
-        ui_open_search_keyboard();
+        HomeSearchBarLayout sb = compute_home_search_bar_layout();
+        if (sb.has_clear && x >= sb.clr_x - S(4) && x < sb.sbtn_x - S(4))
+        {
+            clear_home_search();
+            ui_draw_current_screen(false);
+            return;
+        }
+        ui_open_search_keyboard(true);
         return;
     }
 
@@ -2668,7 +2726,7 @@ void handle_article_tap(int x, int y)
             }
             else if (idx == 4)
             {
-                ui_open_search_keyboard();
+                ui_open_search_keyboard(false);
             }
         }
         return;
@@ -3624,9 +3682,12 @@ void ui_handle_back_key()
     CloseApp();
 }
 
-void ui_open_search_keyboard()
+void ui_open_search_keyboard(bool prefill)
 {
-    snprintf(g_app.kbd_buf, sizeof(g_app.kbd_buf), "%s", g_app.last_search_query.c_str());
+    if (prefill)
+        snprintf(g_app.kbd_buf, sizeof(g_app.kbd_buf), "%s", g_app.last_search_query.c_str());
+    else
+        g_app.kbd_buf[0] = '\0';
     std::string prompt = std::string(tr("Search Wikipedia")) + " (" + to_upper_ascii(g_app.settings.lang) + ")";
     OpenKeyboard(prompt.c_str(), g_app.kbd_buf, (int)sizeof(g_app.kbd_buf) - 1, KBD_NORMAL, on_search_keyboard_done);
 }
