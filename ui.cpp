@@ -1530,6 +1530,7 @@ struct SettingsLayout
     int ref_x, ref_y, ref_w;
     int stat_x, stat_y, stat_w;
     int colm_x, colm_y, colm_w;
+    int refr_x, refr_y, refr_w;
     int lang_x, lang_y, lang_w;
     int reload_x, reload_y, reload_w;
     bool has_reload;
@@ -1573,10 +1574,13 @@ SettingsLayout compute_settings_layout()
 
         s.stat_x = s.col1_x; s.stat_w = s.col_w; s.stat_y = ly + lbl_h;
 
-        // Right column: Display Mode, Default Language, Actions
+        // Right column: Display Mode, E-Ink Full Refresh, Default Language, Actions
         int ry = top_content + S(14);
         s.colm_x = s.col2_x; s.colm_w = s.col_w; s.colm_y = ry + lbl_h;
         ry = s.colm_y + s.bh + sec_gap;
+
+        s.refr_x = s.col2_x; s.refr_w = s.col_w; s.refr_y = ry + lbl_h;
+        ry = s.refr_y + s.bh + sec_gap;
 
         s.lang_x = s.col2_x; s.lang_w = s.col_w; s.lang_y = ry + lbl_h;
         ry = s.lang_y + s.bh + sec_gap;
@@ -1603,11 +1607,11 @@ SettingsLayout compute_settings_layout()
         s.col_w = g_app.width - 2 * s.pad;
         s.col1_x = s.pad;
         s.col2_x = s.pad;
-        s.bh = S(48);
-        int lbl_h = S(30);
-        int sec_gap = S(12);
+        s.bh = S(44);
+        int lbl_h = S(26);
+        int sec_gap = S(10);
 
-        int y = top_content + S(14);
+        int y = top_content + S(12);
         s.font_x = s.pad; s.font_w = s.col_w; s.font_y = y + lbl_h;
         y = s.font_y + s.bh + sec_gap;
 
@@ -1623,11 +1627,14 @@ SettingsLayout compute_settings_layout()
         s.colm_x = s.pad; s.colm_w = s.col_w; s.colm_y = y + lbl_h;
         y = s.colm_y + s.bh + sec_gap;
 
+        s.refr_x = s.pad; s.refr_w = s.col_w; s.refr_y = y + lbl_h;
+        y = s.refr_y + s.bh + sec_gap;
+
         s.stat_x = s.pad; s.stat_w = s.col_w; s.stat_y = y + lbl_h;
         y = s.stat_y + s.bh + sec_gap;
 
         s.lang_x = s.pad; s.lang_w = s.col_w; s.lang_y = y + lbl_h;
-        y = s.lang_y + s.bh + S(26);
+        y = s.lang_y + s.bh + S(20);
 
         if (s.has_reload)
         {
@@ -1662,8 +1669,8 @@ void draw_settings_screen()
     DrawTextRect(S(152), top_y, g_app.width - S(180), hh, "Reading & App Settings", ALIGN_LEFT | VALIGN_MIDDLE | DOTS);
 
     SettingsLayout s = compute_settings_layout();
-    int lbl_off = s.landscape ? S(28) : S(30);
-    int lbl_h = S(28);
+    int lbl_off = s.landscape ? S(28) : S(26);
+    int lbl_h = S(26);
 
     // 1. Font Size
     SetFont(g_app.font_bold, BLACK);
@@ -1695,12 +1702,25 @@ void draw_settings_screen()
     draw_button(s.ref_x + bw3_r + s.gap, s.ref_y, bw3_r, s.bh, "Popups", g_app.settings.ref_mode == 1);
     draw_button(s.ref_x + 2 * (bw3_r + s.gap), s.ref_y, bw3_r, s.bh, "Full", g_app.settings.ref_mode == 2);
 
-    // 4. Display Mode (RGB Color / Grayscale)
+    // 5. Display Mode (RGB Color / Grayscale)
     SetFont(g_app.font_bold, BLACK);
     DrawTextRect(s.colm_x, s.colm_y - lbl_off, s.colm_w, lbl_h, "Display Mode", ALIGN_LEFT | VALIGN_MIDDLE);
     int bw2_c = (s.colm_w - s.gap) / 2;
     draw_button(s.colm_x, s.colm_y, bw2_c, s.bh, "Color (RGB)", g_app.settings.color_mode);
     draw_button(s.colm_x + bw2_c + s.gap, s.colm_y, bw2_c, s.bh, "Grayscale", !g_app.settings.color_mode);
+
+    // 6. E-Ink Full Refresh Cadence
+    SetFont(g_app.font_bold, BLACK);
+    DrawTextRect(s.refr_x, s.refr_y - lbl_off, s.refr_w, lbl_h, "E-Ink Full Refresh", ALIGN_LEFT | VALIGN_MIDDLE);
+    static const int REFR_VALS[5] = {1, 3, 5, 10, 0};
+    static const char *REFR_LBLS[5] = {"Every", "3 pg", "5 pg", "10 pg", "Never"};
+    int bw5_rf = (s.refr_w - 4 * s.gap) / 5;
+    for (int i = 0; i < 5; i++)
+    {
+        int rx = s.refr_x + i * (bw5_rf + s.gap);
+        int rw = (i == 4) ? (s.refr_x + s.refr_w - rx) : bw5_rf;
+        draw_button(rx, s.refr_y, rw, s.bh, REFR_LBLS[i], g_app.settings.full_refresh_every == REFR_VALS[i]);
+    }
 
     // 5. Status Bar (Clock / Battery / Wi-Fi)
     SetFont(g_app.font_bold, BLACK);
@@ -2680,6 +2700,22 @@ void handle_settings_tap(int x, int y)
         return;
     }
 
+    if (in_rect(x, y, s.refr_x, s.refr_y, s.refr_w, s.bh))
+    {
+        static const int REFR_VALS[5] = {1, 3, 5, 10, 0};
+        int bw5 = (s.refr_w - 4 * s.gap) / 5;
+        int idx = (x - s.refr_x) / (bw5 + s.gap);
+        if (idx > 4) idx = 4;
+        if (idx >= 0 && g_app.settings.full_refresh_every != REFR_VALS[idx])
+        {
+            g_app.settings.full_refresh_every = REFR_VALS[idx];
+            g_app.partial_flip_count = 0;
+            storage_save_settings(g_app.settings);
+            ui_draw_current_screen(false);
+        }
+        return;
+    }
+
     if (in_rect(x, y, s.stat_x, s.stat_y, s.stat_w, s.bh))
     {
         int bw2 = (s.stat_w - s.gap) / 2;
@@ -2953,9 +2989,7 @@ void ui_handle_prev_key()
         {
             g_app.article_page--;
             storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
-            g_app.partial_flip_count++;
-            bool full = (g_app.partial_flip_count % 6 == 0);
-            ui_draw_current_screen(full);
+            ui_draw_current_screen(should_full_refresh_on_flip());
         }
     }
     else if (g_app.state == STATE_HOME)
@@ -3022,9 +3056,7 @@ void ui_handle_next_key()
         {
             g_app.article_page++;
             storage_update_article_page(g_app.raw_article.lang, g_app.raw_article.title, g_app.article_page);
-            g_app.partial_flip_count++;
-            bool full = (g_app.partial_flip_count % 6 == 0);
-            ui_draw_current_screen(full);
+            ui_draw_current_screen(should_full_refresh_on_flip());
         }
     }
     else if (g_app.state == STATE_HOME)

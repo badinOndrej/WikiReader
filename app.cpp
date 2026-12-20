@@ -673,10 +673,7 @@ void step_find_in_article(int delta)
 
     bool full = (g_app.article_page != prev_page);
     if (!full)
-    {
-        g_app.partial_flip_count++;
-        full = (g_app.partial_flip_count % 6 == 0);
-    }
+        full = should_full_refresh_on_flip();
     ui_draw_current_screen(full);
 }
 
@@ -937,6 +934,15 @@ void close_dictionary_popup()
 {
     g_app.dict_popup_open = false;
     g_app.dict_picker_open = false;
+}
+
+bool should_full_refresh_on_flip()
+{
+    g_app.partial_flip_count++;
+    int n = g_app.settings.full_refresh_every;
+    if (n <= 0) return false;
+    if (n == 1) return true;
+    return (g_app.partial_flip_count % n == 0);
 }
 
 void open_random_article()

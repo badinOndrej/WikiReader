@@ -199,6 +199,7 @@ void open_dictionary_for_word(const std::string &word, const FindHighlightRect &
 void dict_step_entry(int delta);
 void dict_select_dictionary(const std::string &name);
 void close_dictionary_popup();
+bool should_full_refresh_on_flip();
 void refresh_home_lists();
 
 #endif // WIKI_READER_APP_H

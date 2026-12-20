@@ -179,6 +179,11 @@ void storage_load_settings(AppSettings &out)
     out.ref_mode = atoi(get_setting("ref_mode", "1").c_str());
     if (out.ref_mode < 0) out.ref_mode = 0;
     if (out.ref_mode > 2) out.ref_mode = 2;
+    out.full_refresh_every = atoi(get_setting("full_refresh_every", "5").c_str());
+    if (out.full_refresh_every != 0 && out.full_refresh_every != 1 &&
+        out.full_refresh_every != 3 && out.full_refresh_every != 5 &&
+        out.full_refresh_every != 10)
+        out.full_refresh_every = 5;
     out.dict_name = get_setting("dict_name", "");
 }
 
@@ -195,6 +200,8 @@ void storage_save_settings(const AppSettings &s)
     set_setting("show_status_bar", s.show_status_bar ? "1" : "0");
     snprintf(buf, sizeof(buf), "%d", s.ref_mode);
     set_setting("ref_mode", buf);
+    snprintf(buf, sizeof(buf), "%d", s.full_refresh_every);
+    set_setting("full_refresh_every", buf);
     set_setting("dict_name", s.dict_name);
 }
 
